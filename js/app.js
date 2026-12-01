@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.43';
+const VERSION = '1.44';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -26,13 +26,35 @@ const capPlugin = (name) => (IN_APP && CAP.Plugins && CAP.Plugins[name]) || null
 document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${SPRITE}</defs></svg>`);
 // v1.43: 글씨체 (이 기기에만 저장)
 const FONT_KEY = 'kkiri-font';
-const FONTS = [['gmarket', '지마켓 산스', '기본'], ['system', '휴대폰 기본 글씨체', '휴대폰에 설정된 글꼴']];
+const FONTS = [['gmarket', '기본', ''], ['system', '휴대폰 글씨체', '휴대폰에 설정된 글꼴']];
 const fontPref = () => { try { return localStorage.getItem(FONT_KEY) === 'system' ? 'system' : 'gmarket'; } catch { return 'gmarket'; } };
 function applyFont(v = fontPref()) {
   if (v === 'system') document.documentElement.setAttribute('data-font', 'system');
   else document.documentElement.removeAttribute('data-font');
 }
 applyFont();
+// v1.44: 글자 크기 — '보통'은 휴대폰 글자 크기 설정과 상관없이 원래 크기, 고르면 그 배율 (이 기기에만 저장)
+const FSIZE_KEY = 'kkiri-fsize';
+const FSIZES = [['s', '작게', 0.9], ['m', '보통', 1], ['l', '크게', 1.15], ['xl', '아주 크게', 1.3]];
+const fsizePref = () => { let v = null; try { v = localStorage.getItem(FSIZE_KEY); } catch { /* 없음 */ } return FSIZES.some((x) => x[0] === v) ? v : 'm'; };
+// 휴대폰 글자 크기 설정 때문에 앱 글자가 몇 배 커졌는지 (같은 글자를 화면과 그림판(캔버스)에서 재서 비교 — 그림판은 그 설정을 안 따름)
+function phoneTextZoom() {
+  try {
+    const sp = document.createElement('span'); sp.textContent = 'MMMMMMMMMM';
+    sp.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font:400 100px monospace;letter-spacing:0';
+    document.body.appendChild(sp); const w = sp.getBoundingClientRect().width; sp.remove();
+    const c = document.createElement('canvas').getContext('2d'); c.font = '400 100px monospace'; const cw = c.measureText('MMMMMMMMMM').width;
+    const f = cw > 0 ? w / cw : 1;
+    return f > 0.5 && f < 3 && Math.abs(f - 1) >= 0.04 ? f : 1;
+  } catch { return 1; }
+}
+function applyFontSize(k = fsizePref()) {
+  const f = phoneTextZoom(); const m = (FSIZES.find((x) => x[0] === k) || FSIZES[1])[2];
+  document.documentElement.style.setProperty('--fz', String(1 / f));
+  document.documentElement.style.setProperty('--fs', String(m / f));
+}
+applyFontSize();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) applyFontSize(); });   // 휴대폰 글자 크기를 바꾸고 돌아왔을 때
 const ic = (name, size = 24, style = '') => `<svg width="${size}" height="${size}" aria-hidden="true"${style ? ` style="${style}"` : ''}><use href="#mt-${name}"></use></svg>`;
 
 // v1.26: 새 주소로 이사 — 예전 주소(vercel.app)로 열면 안내 화면을 보여 주고 새 주소로 보냄
@@ -191,7 +213,7 @@ function av(p, size = 48) {
   const st = `width:${size}px;height:${size}px`;
   if (p && p.avatar_url && okAvatar(p.avatar_url)) return `<span class="av" style="${st}"><img src="${esc(p.avatar_url)}" alt="" loading="lazy"></span>`;
   const fs = Math.max(10, Math.round(size * 0.3));
-  return `<span class="av" style="${st};background:${avColor(p && p.id)};font-size:${fs}px">${esc(initials(p ? p.display_name : '?'))}</span>`;
+  return `<span class="av" style="${st};background:${avColor(p && p.id)};font-size:calc(${fs}px * var(--fz, 1))">${esc(initials(p ? p.display_name : '?'))}</span>`;
 }
 function roomAv(r) {
   if (r.is_notice) return `<span class="av notice" style="width:52px;height:52px">${ic('mega', 26)}</span>`;
@@ -1015,7 +1037,7 @@ function renderSetup() {
         <li><code>js/config.js</code> 파일을 열어 <code>SUPABASE_URL</code>과 <code>SUPABASE_ANON_KEY</code>를 입력합니다.</li>
         <li>파일을 다시 올린 뒤 이 페이지를 새로고침합니다.</li>
       </ol>
-      <p style="margin:12px 0 0;font-size:13px">자세한 순서는 설치 가이드(README.md)를 참고하세요.</p></div>`);
+      <p style="margin:12px 0 0;font-size:calc(13px * var(--fs, 1))">자세한 순서는 설치 가이드(README.md)를 참고하세요.</p></div>`);
   setOffline(!navigator.onLine);
 }
 
@@ -1539,13 +1561,13 @@ const dispSub = () => { const d = dispPref(); return `알림 내용: ${previewLa
 function showFontSettings() {
   const DEMO = '안녕하세요! 오늘 저녁에 만나요 😊 가나다 ABC 123';
   const row = ([k, name, sub]) => `<button class="snd-row font-row ${k === 'system' ? 'sys' : 'gm'} ${fontPref() === k ? 'on' : ''}" data-font="${k}" role="radio" aria-checked="${fontPref() === k}">
-      <span class="fr-top"><span class="fr-name">${esc(name)} <small style="color:var(--ink3)">${esc(sub)}</small></span><span class="ck">${ic('check', 16)}</span></span>
+      <span class="fr-top"><span class="fr-name">${esc(name)}${sub ? ` <small style="color:var(--ink3)">${esc(sub)}</small>` : ''}</span><span class="ck">${ic('check', 16)}</span></span>
       <span class="fr-demo">${esc(DEMO)}</span></button>`;
   openSheet({
     title: '글씨체',
     body: `<p class="sheet-desc" style="margin-top:0">${esc(APP)}에서 쓰는 글씨체를 골라요. 고르는 즉시 바뀌고, 이 휴대폰에만 적용돼요.</p>
       <div class="card snd-list" role="radiogroup" aria-label="글씨체">${FONTS.map(row).join('')}</div>
-      <p class="sheet-desc">'휴대폰 기본 글씨체'는 휴대폰 설정의 글꼴을 따라가요. 따로 내려받은 꾸밈 글꼴은 휴대폰에 따라 적용되지 않을 수 있어요. 이모티콘 속 글자는 바뀌지 않아요.</p>
+      <p class="sheet-desc">'휴대폰 글씨체'는 휴대폰 설정의 글꼴을 따라가요. 따로 내려받은 꾸밈 글꼴은 휴대폰에 따라 적용되지 않을 수 있어요. 이모티콘 속 글자는 바뀌지 않아요.</p>
       <button class="btn" data-close style="margin-top:6px">확인</button>`,
     onMount(sheet) {
       sheet.addEventListener('click', (e) => {
@@ -1555,6 +1577,32 @@ function showFontSettings() {
         catch { toast('이 브라우저에서는 저장되지 않아 다시 열면 원래대로 돌아가요', { error: true }); }
         applyFont(v);
         $$('[data-font]', sheet).forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+        if (S.tab === 'more' && !S.room) renderMain();
+      });
+    },
+  });
+}
+
+// v1.44: 글자 크기 고르기 — 각 줄을 그 크기로 미리 보여 줌, 고르는 즉시 앱 전체에 적용
+function showFontSizeSettings() {
+  const DEMO = '안녕하세요! 오늘 저녁에 만나요 😊';
+  const row = ([k, name, m]) => `<button class="snd-row font-row ${fsizePref() === k ? 'on' : ''}" data-fsize="${k}" role="radio" aria-checked="${fsizePref() === k}">
+      <span class="fr-top"><span class="fr-name">${esc(name)}${k === 'm' ? ' <small style="color:var(--ink3)">기본</small>' : ''}</span><span class="ck">${ic('check', 16)}</span></span>
+      <span class="fr-demo" style="font-size:calc(15px * ${m} * var(--fz, 1))">${esc(DEMO)}</span></button>`;
+  openSheet({
+    title: '글자 크기',
+    body: `<p class="sheet-desc" style="margin-top:0">${esc(APP)} 안의 글자 크기를 골라요. 고르는 즉시 바뀌고, 이 휴대폰에만 적용돼요.</p>
+      <div class="card snd-list" role="radiogroup" aria-label="글자 크기">${FSIZES.map(row).join('')}</div>
+      <p class="sheet-desc">'보통'은 휴대폰의 글자 크기 설정과 상관없이 ${esc(APP)}의 원래 크기예요.</p>
+      <button class="btn" data-close style="margin-top:6px">확인</button>`,
+    onMount(sheet) {
+      sheet.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-fsize]'); if (!b) return;
+        const k = FSIZES.some((x) => x[0] === b.dataset.fsize) ? b.dataset.fsize : 'm';
+        try { if (k === 'm') localStorage.removeItem(FSIZE_KEY); else localStorage.setItem(FSIZE_KEY, k); }
+        catch { toast('이 브라우저에서는 저장되지 않아 다시 열면 원래대로 돌아가요', { error: true }); }
+        applyFontSize(k);
+        $$('[data-fsize]', sheet).forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
         if (S.tab === 'more' && !S.room) renderMain();
       });
     },
@@ -1731,8 +1779,8 @@ function renderBlocked(status) {
       <div class="info-card"><div class="kv"><span>아이디</span><span>@${esc(S.me.username)}</span></div>
         <div class="kv"><span>${pending ? '신청일' : '이름'}</span><span>${pending ? fmtDay(S.me.created_at) : esc(S.me.display_name)}</span></div></div>
     </div>
-    <div class="btn-col">${pending ? '<button class="btn" id="recheckBtn">승인 상태 새로고침</button><button class="btn text" id="blockedLogout">로그아웃</button><button class="btn text danger-text" id="blockedWithdraw" style="font-size:14px">가입 취소 (회원 탈퇴)</button>'
-    : '<button class="btn line" id="blockedLogout" style="font-weight:700">로그아웃</button><button class="btn text danger-text" id="blockedWithdraw" style="font-size:14px">회원 탈퇴</button>'}</div>${legalLinksHtml()}</div>`;
+    <div class="btn-col">${pending ? '<button class="btn" id="recheckBtn">승인 상태 새로고침</button><button class="btn text" id="blockedLogout">로그아웃</button><button class="btn text danger-text" id="blockedWithdraw" style="font-size:calc(14px * var(--fs, 1))">가입 취소 (회원 탈퇴)</button>'
+    : '<button class="btn line" id="blockedLogout" style="font-weight:700">로그아웃</button><button class="btn text danger-text" id="blockedWithdraw" style="font-size:calc(14px * var(--fs, 1))">회원 탈퇴</button>'}</div>${legalLinksHtml()}</div>`;
   if (!pending && api.mySuspension) api.mySuspension().then((x) => { const el = $('#suspReason'); if (el && x && x.reason) { el.textContent = '사유: ' + x.reason; el.hidden = false; } });
   setOffline(!navigator.onLine);
   const re = $('#recheckBtn');
@@ -2178,7 +2226,8 @@ function renderMore(head, body) {
     </div>
     <div class="card">
       <div class="card-head">화면</div>
-      <button class="item" data-act="font"><span class="tile lav">${ic('pencil', 19)}</span><span class="label">글씨체<span class="sub">${fontPref() === 'system' ? '휴대폰 기본 글씨체' : '지마켓 산스 (기본)'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+      <button class="item" data-act="fsize"><span class="tile lav">${ic('search', 19)}</span><span class="label">글자 크기<span class="sub">${esc((FSIZES.find((x) => x[0] === fsizePref()) || FSIZES[1])[1])}${fsizePref() === 'm' ? ' (기본)' : ''}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+      <button class="item" data-act="font"><span class="tile lav">${ic('pencil', 19)}</span><span class="label">글씨체<span class="sub">${fontPref() === 'system' ? '휴대폰 글씨체' : '기본'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
     </div>
     <div class="card">
       <div class="card-head">고객 지원</div>
@@ -2276,7 +2325,7 @@ function showInstall() {
   openSheet({
     title: '홈 화면에 설치',
     body: `<div style="display:flex;align-items:center;gap:14px;padding:4px 0 16px">${ic('appicon', 64, 'flex:none')}
-        <div style="font-size:14px;color:var(--ink2);line-height:1.6">${standalone ? '이미 홈 화면에 설치되어 있어요.' : '홈 화면에 설치하면 앱처럼 바로 열고, 새 메시지 알림도 받을 수 있어요.'}</div></div>
+        <div style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);line-height:1.6">${standalone ? '이미 홈 화면에 설치되어 있어요.' : '홈 화면에 설치하면 앱처럼 바로 열고, 새 메시지 알림도 받을 수 있어요.'}</div></div>
       ${standalone ? '' : S.installEvt ? '' : `<div class="btn-col">${steps.map(([t, i, c], n) => `<div class="step"><span class="num">${n + 1}</span><span class="tx">${t}</span>${i ? ic(i, 22, `color:${c}`) : ''}</div>`).join('')}</div>`}
       <button class="btn" data-x="ok" style="margin-top:16px">${!standalone && S.installEvt ? '설치하기' : '확인했어요'}</button>`,
     onMount(sheet, close) {
@@ -3750,7 +3799,7 @@ async function showWordsAdmin() {
   openSheet({
     title: '금칙어 관리',
     body: `<p class="sheet-desc">메시지·이름·상태메시지·단체방 이름에 들어간 금칙어는 <b>*</b> 로 가려져요. 쉼표나 줄바꿈으로 구분해 입력하세요. (한 개 30자까지, 영어는 대소문자 구분 없음)</p>
-      <textarea class="input" id="wordsBox" rows="9" style="font-size:15px">${esc(words.join(', '))}</textarea>
+      <textarea class="input" id="wordsBox" rows="9" style="font-size:calc(15px * var(--fs, 1))">${esc(words.join(', '))}</textarea>
       <div class="field-err" id="err-words"></div>
       <div class="foot-note" id="wordsCount" style="text-align:left;margin-top:6px"></div>
       <button class="btn" data-x="save" style="margin-top:14px">저장</button>`,
@@ -4196,8 +4245,8 @@ async function showProfile(id) {
       ${p.username ? `<div class="pid">@${esc(p.username)}</div>` : ''}
       ${p.status_message ? `<div class="pstatus">${esc(p.status_message)}</div>` : ''}</div>
       ${isMe ? `<button class="btn" data-x="edit" style="margin-top:24px">${ic('pencil', 18)}프로필 편집</button>`
-    : `<div class="two" style="margin-top:24px"><button class="btn" data-x="chat" style="font-size:15px" ${canChat ? '' : 'disabled'}>${ic('chat', 20)}1:1 채팅</button>
-        ${isFriend ? '<button class="btn line" data-x="unfriend" style="font-size:15px;color:var(--ink2)">친구 삭제</button>' : `<button class="btn soft" data-x="befriend" style="font-size:15px">${ic('userplus', 18)}친구 추가</button>`}</div>
+    : `<div class="two" style="margin-top:24px"><button class="btn" data-x="chat" style="font-size:calc(15px * var(--fs, 1))" ${canChat ? '' : 'disabled'}>${ic('chat', 20)}1:1 채팅</button>
+        ${isFriend ? '<button class="btn line" data-x="unfriend" style="font-size:calc(15px * var(--fs, 1));color:var(--ink2)">친구 삭제</button>' : `<button class="btn soft" data-x="befriend" style="font-size:calc(15px * var(--fs, 1))">${ic('userplus', 18)}친구 추가</button>`}</div>
       ${canChat ? '' : `<div class="note-mint" style="margin-top:12px">${ic('lock', 18)}<span>${isFriend
     ? `상대방도 나를 친구로 추가하면 1:1 채팅을 할 수 있어요. 내 아이디 <b>@${esc(S.me.username)}</b> 를 알려 주세요.`
     : '서로 친구로 추가해야 1:1 채팅을 할 수 있어요.'}</span></div>`}
@@ -4231,7 +4280,7 @@ function showAddFriend() {
     body: `<form id="findForm" class="find-row"><div class="find-input" id="findBox">${ic('search', 20, 'flex:none;color:var(--ink3)')}<input name="q" placeholder="아이디 또는 휴대폰 번호" autocapitalize="off" spellcheck="false" autocomplete="off"></div>
         <button class="find-btn" type="submit">검색</button></form>
       <div id="findResult"><div class="idle-text">친구의 아이디나 휴대폰 번호로 찾아보세요.<br>내 아이디는 <b>@${esc(S.me.username)}</b> 이에요.</div>
-        <button class="btn soft" data-x="invite" style="font-size:15px">${ic('share', 20)}초대 링크·QR로 친구 추가</button></div>`,
+        <button class="btn soft" data-x="invite" style="font-size:calc(15px * var(--fs, 1))">${ic('share', 20)}초대 링크·QR로 친구 추가</button></div>`,
     onMount(sheet, close) {
       const form = $('#findForm', sheet); const out = $('#findResult', sheet); const box = $('#findBox', sheet);
       setTimeout(() => form.q.focus(), 50);
@@ -4459,7 +4508,7 @@ function showRoomMenu() {
         <button class="switch ${isMuted(R.id) ? '' : 'on'}" data-x="mute" role="switch" aria-checked="${!isMuted(R.id)}" aria-label="이 채팅방 알림"></button></div>
       ${keepNoteText() ? `<div class="keep-info">${ic('clock', 18, 'flex:none')}<span><b>보관 기간 안내</b>${esc(keepNoteText())}</span></div>` : ''}
       <div class="sec" style="padding:12px 0 4px">참여자 ${members.length}</div>
-      <div class="bleed">${members.map((p) => `<div class="menu-row mem"><button class="mem-main" data-x="profile" data-id="${esc(p.id)}">${av(p, 42)}<span style="font-size:15px">${esc(p.display_name)}</span>${p.id === S.uid ? '<span class="chip me">나</span>' : ''}${R.info.is_group && p.id === R.info.created_by ? '<span class="chip owner">방장</span>' : ''}</button>
+      <div class="bleed">${members.map((p) => `<div class="menu-row mem"><button class="mem-main" data-x="profile" data-id="${esc(p.id)}">${av(p, 42)}<span style="font-size:calc(15px * var(--fs, 1))">${esc(p.display_name)}</span>${p.id === S.uid ? '<span class="chip me">나</span>' : ''}${R.info.is_group && p.id === R.info.created_by ? '<span class="chip owner">방장</span>' : ''}</button>
         ${canKick && p.id !== S.uid ? `<button class="kick-btn" data-x="kick" data-id="${esc(p.id)}">내보내기</button>` : ''}</div>`).join('')}</div>
       <div class="divider"></div>
       <button class="menu-row leave bleed" data-x="leave" style="width:calc(100% + 40px)">${ic('logout', 22)}채팅방 나가기</button>`,
@@ -4942,8 +4991,8 @@ function showRecoveryCodeResult(code, { afterReset = false, onDone } = {}) {
     title: afterReset ? '비밀번호를 바꿨어요' : '복구 코드가 만들어졌어요', bare: true,   // afterReset: true(복구 코드로) · 'ticket'(승인으로)
     body: `<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:16px">
         <div class="key-icon">${ic('key', 30)}</div>
-        <h3 style="font-size:19px;font-weight:700;margin:14px 0 0;letter-spacing:-0.4px">${afterReset === 'ticket' ? '새 비밀번호를 정했어요' : afterReset ? '새 복구 코드도 함께 만들었어요' : '이 코드를 꼭 저장해 두세요'}</h3>
-        <p style="font-size:14px;color:var(--ink2);margin:8px 0 0;line-height:1.6">${afterReset === 'ticket' ? '다음에 비밀번호를 잊으면 아래 <b>복구 코드</b>로 운영팀을 기다리지 않고 혼자 바로 바꿀 수 있어요. 꼭 저장해 두세요.' : afterReset ? '비밀번호를 바꿨어요. 방금 쓴 코드는 이제 쓸 수 없어요. 다음에 쓸 새 코드를 저장해 두세요.' : '비밀번호를 잊었을 때 이 코드로 혼자 바로 찾을 수 있어요.'}<br>화면을 캡처하거나 메모장에 적어 두세요. 다른 사람에게는 알려 주지 마세요.</p>
+        <h3 style="font-size:calc(19px * var(--fs, 1));font-weight:700;margin:14px 0 0;letter-spacing:-0.4px">${afterReset === 'ticket' ? '새 비밀번호를 정했어요' : afterReset ? '새 복구 코드도 함께 만들었어요' : '이 코드를 꼭 저장해 두세요'}</h3>
+        <p style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);margin:8px 0 0;line-height:1.6">${afterReset === 'ticket' ? '다음에 비밀번호를 잊으면 아래 <b>복구 코드</b>로 운영팀을 기다리지 않고 혼자 바로 바꿀 수 있어요. 꼭 저장해 두세요.' : afterReset ? '비밀번호를 바꿨어요. 방금 쓴 코드는 이제 쓸 수 없어요. 다음에 쓸 새 코드를 저장해 두세요.' : '비밀번호를 잊었을 때 이 코드로 혼자 바로 찾을 수 있어요.'}<br>화면을 캡처하거나 메모장에 적어 두세요. 다른 사람에게는 알려 주지 마세요.</p>
         <div class="temp-pw rc-code" id="rcCodeView">${esc(code)}</div></div>
       <button class="btn" data-copy style="margin-top:16px">${ic('copy', 20)}복사하기</button>
       <button class="btn text" id="rcSaved" style="margin-top:6px">저장했어요</button>`,
@@ -5068,8 +5117,8 @@ function showTempPasswordFor(r, pw) {
     title: '임시 비밀번호', bare: true,
     body: `<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:16px">
         <div class="key-icon">${ic('key', 30)}</div>
-        <h3 style="font-size:19px;font-weight:700;margin:14px 0 0;letter-spacing:-0.4px">임시 비밀번호가 발급됐어요</h3>
-        <p style="font-size:14px;color:var(--ink2);margin:8px 0 0;line-height:1.6">${esc(r.display_name || r.username)}님의 ${r.reg_phone ? '등록한 번호' : '확인한 번호'} <b>${esc(fmtTel(to))}</b>로 문자를 보내 주세요.</p>
+        <h3 style="font-size:calc(19px * var(--fs, 1));font-weight:700;margin:14px 0 0;letter-spacing:-0.4px">임시 비밀번호가 발급됐어요</h3>
+        <p style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);margin:8px 0 0;line-height:1.6">${esc(r.display_name || r.username)}님의 ${r.reg_phone ? '등록한 번호' : '확인한 번호'} <b>${esc(fmtTel(to))}</b>로 문자를 보내 주세요.</p>
         <div class="temp-pw">${esc(pw)}</div></div>
       <div class="pwr-msg" id="pwrMsg">${esc(text)}</div>
       ${tel ? `<a class="btn" style="margin-top:12px" href="sms:${tel}?&body=${encodeURIComponent(text)}">${ic('mail', 20)}문자 앱으로 보내기</a>` : ''}
@@ -6110,8 +6159,8 @@ function showTempPassword(name, pw) {
     title: '임시 비밀번호', bare: true,
     body: `<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:16px">
         <div class="key-icon">${ic('key', 30)}</div>
-        <h3 style="font-size:19px;font-weight:700;margin:14px 0 0;letter-spacing:-0.4px">임시 비밀번호가 발급됐어요</h3>
-        <p style="font-size:14px;color:var(--ink2);margin:8px 0 0;line-height:1.6">${esc(name)}님에게 전달해 주세요. 로그인 후 바로 새 비밀번호로 바꾸도록 안내해 주세요.</p>
+        <h3 style="font-size:calc(19px * var(--fs, 1));font-weight:700;margin:14px 0 0;letter-spacing:-0.4px">임시 비밀번호가 발급됐어요</h3>
+        <p style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);margin:8px 0 0;line-height:1.6">${esc(name)}님에게 전달해 주세요. 로그인 후 바로 새 비밀번호로 바꾸도록 안내해 주세요.</p>
         <div class="temp-pw" id="tempPw">${esc(pw)}</div></div>
       <button class="btn" data-copy style="margin-top:16px">${ic('copy', 20)}복사하기</button>
       <button class="btn text" data-close style="margin-top:6px">닫기</button>`,
@@ -6267,6 +6316,7 @@ app.addEventListener('click', async (e) => {
     case 'notif-sound': showSoundSettings(); break;   // v1.22
     case 'notif-display': showDisplaySettings(); break;   // v1.39
     case 'font': showFontSettings(); break;   // v1.43
+    case 'fsize': showFontSizeSettings(); break;   // v1.44
     case 'admin-purge-msgs': {   // v1.21
       if (!S.msgKeepDays) { toast('대화 보관 기간이 \'기간 없이\' 로 되어 있어요'); break; }
       if (!(await ask('기간 지난 대화를 지금 지울까요?', `보낸 지 ${S.msgKeepDays}일이 지난 대화(글)를 서버에서 지워요. 되돌릴 수 없어요.`, '지우기', true))) break;
