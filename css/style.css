@@ -47,8 +47,11 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; }   /* v1.20.1: 페이지 자체는 스크롤되지 않게 (화면 안쪽만 스크롤) */
+/* v1.43: 글씨체 — 기본은 지마켓 산스, 더보기 → 화면 → 글씨체에서 '휴대폰 기본 글씨체'로 바꿀 수 있음 (이모티콘 그림 속 글자는 그대로) */
+:root { --app-font: 'GmarketSans', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif; }
+html[data-font="system"] { --app-font: system-ui, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Roboto, sans-serif; }
 body {
-  font-family: 'GmarketSans', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+  font-family: var(--app-font);
   font-weight: 500;
   background: #E7ECF0;
   color: var(--ink);
@@ -1202,3 +1205,12 @@ a.btn { text-decoration: none; display: flex; align-items: center; justify-conte
 .pw-code-big { margin: 4px 0 14px; padding: 16px; border-radius: 16px; background: var(--soft-bg); text-align: center; font-size: 13px; color: var(--ink2); }
 .pw-code-big b { display: block; margin: 4px 0 6px; font-size: 30px; font-weight: 700; letter-spacing: 4px; color: var(--ink); }
 .pw-code-big span { display: block; line-height: 1.5; }
+
+/* v1.43: 글씨체 고르기 — 각 줄을 그 글씨체로 미리 보여 줌 */
+.font-row { flex-direction: column; align-items: stretch; gap: 4px; }
+.font-row .fr-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.font-row .fr-demo { font-size: 15px; color: var(--ink2); line-height: 1.5; }
+.font-row.sys .fr-demo, .font-row.sys .fr-name { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Roboto, sans-serif; }
+.font-row.gm .fr-demo, .font-row.gm .fr-name { font-family: 'GmarketSans', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif; }
+.font-row { padding: 12px 16px; }
+.font-row .fr-demo { font-weight: 500; }

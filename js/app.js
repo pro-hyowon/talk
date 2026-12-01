@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.42';
+const VERSION = '1.43';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -24,6 +24,15 @@ const capPlugin = (name) => (IN_APP && CAP.Plugins && CAP.Plugins[name]) || null
 
 // 아이콘 모음을 한 번만 문서에 넣고 <use>로 불러 씀
 document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${SPRITE}</defs></svg>`);
+// v1.43: 글씨체 (이 기기에만 저장)
+const FONT_KEY = 'kkiri-font';
+const FONTS = [['gmarket', '지마켓 산스', '기본'], ['system', '휴대폰 기본 글씨체', '휴대폰에 설정된 글꼴']];
+const fontPref = () => { try { return localStorage.getItem(FONT_KEY) === 'system' ? 'system' : 'gmarket'; } catch { return 'gmarket'; } };
+function applyFont(v = fontPref()) {
+  if (v === 'system') document.documentElement.setAttribute('data-font', 'system');
+  else document.documentElement.removeAttribute('data-font');
+}
+applyFont();
 const ic = (name, size = 24, style = '') => `<svg width="${size}" height="${size}" aria-hidden="true"${style ? ` style="${style}"` : ''}><use href="#mt-${name}"></use></svg>`;
 
 // v1.26: 새 주소로 이사 — 예전 주소(vercel.app)로 열면 안내 화면을 보여 주고 새 주소로 보냄
@@ -1526,6 +1535,32 @@ const PHONE_GUIDE = {
 };
 // v1.39: 알림 표시 (알림 팝업 · 알림 내용)
 const dispSub = () => { const d = dispPref(); return `알림 내용: ${previewLabel(d.preview)}${popupSupported() ? ` · 팝업 ${d.popup ? '받기' : '사용 안 함'}` : ''}`; };
+// v1.43: 글씨체 고르기 — 고르는 즉시 앱 전체에 적용, 이 휴대폰에만 저장
+function showFontSettings() {
+  const DEMO = '안녕하세요! 오늘 저녁에 만나요 😊 가나다 ABC 123';
+  const row = ([k, name, sub]) => `<button class="snd-row font-row ${k === 'system' ? 'sys' : 'gm'} ${fontPref() === k ? 'on' : ''}" data-font="${k}" role="radio" aria-checked="${fontPref() === k}">
+      <span class="fr-top"><span class="fr-name">${esc(name)} <small style="color:var(--ink3)">${esc(sub)}</small></span><span class="ck">${ic('check', 16)}</span></span>
+      <span class="fr-demo">${esc(DEMO)}</span></button>`;
+  openSheet({
+    title: '글씨체',
+    body: `<p class="sheet-desc" style="margin-top:0">${esc(APP)}에서 쓰는 글씨체를 골라요. 고르는 즉시 바뀌고, 이 휴대폰에만 적용돼요.</p>
+      <div class="card snd-list" role="radiogroup" aria-label="글씨체">${FONTS.map(row).join('')}</div>
+      <p class="sheet-desc">'휴대폰 기본 글씨체'는 휴대폰 설정의 글꼴을 따라가요. 따로 내려받은 꾸밈 글꼴은 휴대폰에 따라 적용되지 않을 수 있어요. 이모티콘 속 글자는 바뀌지 않아요.</p>
+      <button class="btn" data-close style="margin-top:6px">확인</button>`,
+    onMount(sheet) {
+      sheet.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-font]'); if (!b) return;
+        const v = b.dataset.font === 'system' ? 'system' : 'gmarket';
+        try { if (v === 'system') localStorage.setItem(FONT_KEY, 'system'); else localStorage.removeItem(FONT_KEY); }
+        catch { toast('이 브라우저에서는 저장되지 않아 다시 열면 원래대로 돌아가요', { error: true }); }
+        applyFont(v);
+        $$('[data-font]', sheet).forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+        if (S.tab === 'more' && !S.room) renderMain();
+      });
+    },
+  });
+}
+
 function showDisplaySettings() {
   const row = (attr, k, label, on) => `<button class="snd-row ${on ? 'on' : ''}" ${attr}="${k}" role="radio" aria-checked="${on}"><span>${esc(label)}</span><span class="ck">${ic('check', 16)}</span></button>`;
   const demo = () => {
@@ -2140,6 +2175,10 @@ function renderMore(head, body) {
       ${api.setPushPrefs && !dbOutdated() && (IN_APP ? appPushReady() : push.supported()) ? `<button class="item" data-act="notif-display"><span class="tile sky">${ic('chat', 19)}</span><span class="label">알림 표시<span class="sub">${esc(dispSub())}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
       ${api.sendTestPush && !dbOutdated() && (!IN_APP || appPushReady()) ? `<button class="item" data-act="notif-test"><span class="tile mint">${ic('send', 19)}</span><span class="label">알림 테스트<span class="sub">내 휴대폰으로 알림이 오는지 확인해요</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
       ${isStandalone() ? '' : `<button class="item" data-act="install"><span class="tile mint">${ic('install', 19)}</span><span class="label">홈 화면에 설치</span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>`}
+    </div>
+    <div class="card">
+      <div class="card-head">화면</div>
+      <button class="item" data-act="font"><span class="tile lav">${ic('pencil', 19)}</span><span class="label">글씨체<span class="sub">${fontPref() === 'system' ? '휴대폰 기본 글씨체' : '지마켓 산스 (기본)'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
     </div>
     <div class="card">
       <div class="card-head">고객 지원</div>
@@ -6227,6 +6266,7 @@ app.addEventListener('click', async (e) => {
     case 'admin-clean-expired': cleanExpired(false, el); break;
     case 'notif-sound': showSoundSettings(); break;   // v1.22
     case 'notif-display': showDisplaySettings(); break;   // v1.39
+    case 'font': showFontSettings(); break;   // v1.43
     case 'admin-purge-msgs': {   // v1.21
       if (!S.msgKeepDays) { toast('대화 보관 기간이 \'기간 없이\' 로 되어 있어요'); break; }
       if (!(await ask('기간 지난 대화를 지금 지울까요?', `보낸 지 ${S.msgKeepDays}일이 지난 대화(글)를 서버에서 지워요. 되돌릴 수 없어요.`, '지우기', true))) break;
