@@ -1,5 +1,5 @@
 // 끼리톡 서비스 워커 — 앱 화면 캐시(오프라인에서도 열림) + 푸시 알림 수신·클릭 처리
-const CACHE = 'kkiritalk-v1.45';
+const CACHE = 'kkiritalk-v1.46.1';
 const SHELL = [
   './',
   './index.html',
@@ -78,6 +78,11 @@ self.addEventListener('fetch', (e) => {
 
 // 서버에서 보낸 알림(Web Push) 받기
 const isAppleWebKit = /Safari/.test(self.navigator.userAgent) && !/Chrome|Chromium|CriOS|Android|Edg/.test(self.navigator.userAgent);
+// v1.46: PC(컴퓨터) — 끼리톡 창이 화면에 보여도 다른 프로그램을 쓰는 중이면 컴퓨터 알림을 띄움 (앱도 같은 기준)
+const isDesk = !/Android|iPhone|iPad|iPod|Mobile/i.test(self.navigator.userAgent);
+const inUse = (w) => (isDesk ? !!w.focused : w.visibilityState === 'visible');
+// v1.46: PC 대화방 창(./?w=room&r=<방ID>)인지
+const roomOfWin = (w) => { try { const u = new URL(w.url); return u.searchParams.get('w') === 'room' ? (u.searchParams.get('r') || '').toLowerCase() : ''; } catch { return ''; } };
 
 self.addEventListener('push', (e) => {
   let d = {};
@@ -88,7 +93,7 @@ self.addEventListener('push', (e) => {
     const isTest = d.tag === 'kkiri-test';
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const w of wins) { try { w.postMessage({ type: 'push' }); } catch { /* 무시 */ } }   // v1.42: 열린 화면이 바로 다시 확인 (비밀번호 찾기 승인 등)
-    if (!isTest && !isAppleWebKit && wins.some((w) => w.visibilityState === 'visible')) return;
+    if (!isTest && !isAppleWebKit && wins.some(inUse)) return;
     await self.registration.showNotification(d.title || '끼리톡', {
       body: d.body || '새 메시지가 도착했습니다.',
       tag: d.tag || 'minitalk',
@@ -118,13 +123,19 @@ self.addEventListener('notificationclick', (e) => {
   const target = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
   const hash = new URL(target).hash;
   e.waitUntil((async () => {
-    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const w of wins) {
-      if (w.url.startsWith(self.registration.scope)) {
-        await w.focus();
-        w.postMessage({ type: 'open', hash });
-        return;
-      }
+    const wins = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((w) => w.url.startsWith(self.registration.scope));
+    // v1.46: PC — 그 대화방 창이 열려 있으면 그 창을 앞으로, 아니면 끼리톡(목록) 창이 먼저 처리
+    const rm = /^#\/room\/([0-9a-f-]{36})$/i.exec(hash);
+    if (rm) {
+      const rw = wins.find((w) => roomOfWin(w) === rm[1].toLowerCase());
+      if (rw) { try { await rw.focus(); return; } catch { /* 아래로 */ } }
+    }
+    wins.sort((a, b) => (roomOfWin(a) ? 1 : 0) - (roomOfWin(b) ? 1 : 0));
+    const w = wins[0];
+    if (w) {
+      await w.focus();
+      w.postMessage({ type: 'open', hash });
+      return;
     }
     await self.clients.openWindow(target);
   })());

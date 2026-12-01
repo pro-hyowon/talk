@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.45';
+const VERSION = '1.46.1';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -21,6 +21,23 @@ const isNum = (v) => typeof v === 'number';
 const CAP = window.Capacitor;
 const IN_APP = !!(CAP && typeof CAP.isNativePlatform === 'function' && CAP.isNativePlatform());
 const capPlugin = (name) => (IN_APP && CAP.Plugins && CAP.Plugins[name]) || null;
+// v1.46: PC(컴퓨터)에서 쓰는지 — 휴대폰·태블릿·끼리톡 앱은 아님 (알림 서비스 워커와 같은 기준)
+const IS_PC = !IN_APP && (() => {
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return false;
+  if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return false;   // 아이패드
+  // 휴대폰 브라우저의 '데스크톱 사이트로 보기' (주소는 PC처럼 보이지만 손가락 화면뿐) → 휴대폰으로
+  try { if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) return false; } catch { /* 판단 못 함 → PC */ }
+  return true;
+})();
+// v1.46: PC 대화방 창 — 주소가 ./?w=room&r=<방ID>#/room/<방ID> 인 창은 그 대화방만 보여 줌 (카카오톡 PC처럼)
+const ROOM_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let WIN_ROOM = (() => {
+  try { const q = new URLSearchParams(location.search); return q.get('w') === 'room' && ROOM_RE.test(q.get('r') || '') ? q.get('r').toLowerCase() : null; } catch { return null; }
+})();
+document.documentElement.classList.toggle('pc', IS_PC);
+document.documentElement.classList.toggle('win-room', !!WIN_ROOM);
+if (IS_PC && !WIN_ROOM) { try { if (!window.name) window.name = 'kkiri-main'; } catch { /* 없음 */ } }
 
 // 아이콘 모음을 한 번만 문서에 넣고 <use>로 불러 씀
 document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${SPRITE}</defs></svg>`);
@@ -1088,6 +1105,7 @@ async function getCaptchaToken() {
 }
 
 function renderAuth(mode = 'login') {
+  clearLockState();   // v1.46: 로그인 화면에서는 잠금이 필요 없음
   const signup = mode === 'signup';
   app.innerHTML = authShell(`
     <div class="seg"><button type="button" data-mode="login" class="${signup ? '' : 'on'}">로그인</button><button type="button" data-mode="signup" class="${signup ? 'on' : ''}">회원가입</button></div>
@@ -1222,10 +1240,11 @@ function takePre(k) {
 async function enterApp(id, { snap = null } = {}) {
   if (S.entered && S.uid === id) { if (S.snapWait) resumeSnap(id); return; }   // 기다리던 중 로그인 확인이 됨 → 바로 이어서
   S.uid = id; S.entered = true; S.snapOk = false; S.friendsOk = false; S.roomsOk = false;
+  checkLock();   // v1.46: 쉬는 사이 잠길 시간이 지났으면 화면을 보여 주기 전에 잠금
   if (snap) {   // v1.42: 지난 화면을 바로
     try {
       S.fromSnap = true;
-      loadImgCache(); applySnap(snap); buildShell(); updateBadges(); route();
+      loadImgCache(); applySnap(snap); updateLockWho(); buildShell(); updateBadges(); route();
       if (!location.hash || location.hash === '#/') renderMain();
     } catch (e) {   // 저장해 둔 화면이 맞지 않음 → 버리고 평소대로 (매번 막히지 않게)
       console.warn('snap', e); clearSnaps(); S.fromSnap = false; S.entered = false; S.uid = null;
@@ -1299,6 +1318,7 @@ async function enterRest(id, snapMode = false) {
     S.pre = null;   // v1.37: 동의 화면에 머문 사이 바뀌었을 수 있어서 새로 받음
   }
   cacheProfile(S.me);
+  updateLockWho();   // v1.46
   const wasSnap = S.fromSnap && $('#main');
   if (!wasSnap) buildShell();   // 지난 화면을 보여 주고 있으면 그대로 두고 내용만 바꿈
   else if (S.tab === 'more' && !S.room) renderMain();
@@ -1320,8 +1340,9 @@ async function enterRest(id, snapMode = false) {
   if (S.pendingNotifHash) { const h = S.pendingNotifHash; S.pendingNotifHash = null; if (location.hash !== h) go(h); }   // v1.35: 알림을 눌러 앱이 켜짐
   touchLastSeen();
   const pushP = enablePush({ silent: true }).then(() => { if (S.tab === 'more' && !S.room) renderMain(); }).catch((e) => console.warn('push', e));
-  if (IN_APP) pushP.finally(() => maybeAskNotif()); else maybeAskNotif();   // v1.35: 앱은 권한 상태를 먼저 확인한 뒤
-  setTimeout(sweepExpired, 8000);   // v1.19: 화면이 다 뜬 뒤 천천히
+  if (WIN_ROOM) { /* v1.46: PC 대화방 창에서는 알림 켜기 안내·정리 작업을 하지 않음 (끼리톡 창이 함) */ }
+  else if (IN_APP) pushP.finally(() => maybeAskNotif()); else maybeAskNotif();   // v1.35: 앱은 권한 상태를 먼저 확인한 뒤
+  if (!WIN_ROOM) setTimeout(sweepExpired, 8000);   // v1.19: 화면이 다 뜬 뒤 천천히
   loadSecurity();   // v1.41: 임시 비밀번호로 들어왔는지, 복구 코드가 있는지
   if (api.noteDevice && !dbOutdated()) api.noteDevice(devId()).catch(() => {});   // v1.42: 비밀번호 찾기 요청이 '전에 쓰던 기기'에서 왔는지 알 수 있게
   { const tk = getTicket(); if (tk && S.me && tk.u === S.me.username) cancelTicket(); }   // 비밀번호가 생각나서 로그인함 → 요청도 취소
@@ -1609,6 +1630,210 @@ function showFontSizeSettings() {
   });
 }
 
+// ---------------------------------------------------------------------
+// v1.46: 자동 잠금 — 정해 둔 시간 동안 쓰지 않으면 화면을 잠그고, 로그인 비밀번호로 풂
+//   PC는 처음부터 10분, 휴대폰은 꺼져 있음 (이 기기에만 저장). 같은 PC의 끼리톡 창·대화방 창은 함께 잠기고 함께 풀림
+// ---------------------------------------------------------------------
+const LOCK_KEY = 'kkiri-lock';            // 'off' | '5' | '10' | '30' | '60' (없으면 기본값)
+const LOCK_ACT_KEY = 'kkiri-lock-act';    // 마지막으로 쓴 시각 (창끼리 함께 씀)
+const LOCKED_KEY = 'kkiri-locked';        // '1' = 잠겨 있음
+const UNLOCK_KEY = 'kkiri-unlock';        // 풀린 시각 (다른 창도 풀리게)
+const LOCK_FAIL_KEY = 'kkiri-lock-fail';  // 비밀번호를 틀린 횟수
+const LOCK_MAX_FAIL = 5;
+const LOCK_OPTS = [[0, '사용 안 함'], [5, '5분'], [10, '10분'], [30, '30분'], [60, '1시간']];
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); return true; } catch { return false; } };
+const lockDefault = () => (IS_PC ? 10 : 0);
+function lockMins() {
+  const v = lsGet(LOCK_KEY);
+  if (v === 'off') return 0;
+  const n = Number(v);
+  return [5, 10, 30, 60].includes(n) ? n : lockDefault();
+}
+function lockSub() {
+  const n = lockMins();
+  return n ? `${(LOCK_OPTS.find((x) => x[0] === n) || [n, `${n}분`])[1]} 동안 쓰지 않으면 잠가요` : '사용 안 함';
+}
+let lockAct = 0; let lockActSaved = 0;
+// 창끼리 함께 쓰는 기록이 기준 (저장이 안 되는 브라우저면 이 창의 기록)
+function lastActivity() { const v = lsGet(LOCK_ACT_KEY); return v != null && Number(v) > 0 ? Number(v) : lockAct; }
+function markActivityNow() { lockAct = lockActSaved = Date.now(); lsSet(LOCK_ACT_KEY, String(lockAct)); }
+function lockReady() { return !!(S.entered && S.uid && api && api.verifyPassword); }
+function lockDue() {
+  const mins = lockMins(); if (!mins) return false;
+  const last = lastActivity();
+  return last > 0 && Date.now() - last > mins * 60000;
+}
+// 잠가야 하면 잠그고 true
+function checkLock() {
+  if (S.locked) return true;
+  if (!lockReady()) return false;
+  if (lsGet(LOCKED_KEY) === '1') { lockNow(); return true; }
+  if (!lockMins()) return false;
+  if (!lastActivity()) { markActivityNow(); return false; }   // 처음 켬 → 지금부터 셈
+  if (lockDue()) { lockNow(); return true; }
+  return false;
+}
+// 쓰는 중 (누르기·키보드·스크롤) — 오래 쉬었다가 돌아온 첫 동작이면 먼저 잠금
+function noteActivity(e) {
+  if (S.locked) return;
+  if (checkLock()) { if (e && e.cancelable) { try { e.preventDefault(); e.stopPropagation(); } catch { /* 없음 */ } } return; }
+  lockAct = Date.now();
+  if (lockAct - lockActSaved > 5000) { lockActSaved = lockAct; lsSet(LOCK_ACT_KEY, String(lockAct)); }
+}
+['pointerdown', 'keydown'].forEach((t) => window.addEventListener(t, noteActivity, { capture: true }));
+['wheel', 'touchstart'].forEach((t) => window.addEventListener(t, noteActivity, { capture: true, passive: true }));
+{ let mm = 0; window.addEventListener('mousemove', () => { const t = Date.now(); if (t - mm > 5000) { mm = t; noteActivity(); } }, { passive: true }); }
+setInterval(checkLock, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); });
+window.addEventListener('focus', () => checkLock());
+window.addEventListener('storage', (e) => {
+  if (e.key === LOCKED_KEY && e.newValue === '1') { if (lockReady()) lockNow(); return; }
+  if (e.key === UNLOCK_KEY && e.newValue) { if (S.locked && lsGet(LOCKED_KEY) !== '1') unlockHere(); return; }
+  if (e.key === LOCK_KEY && S.entered && S.tab === 'more' && !S.room && $('#main')) { renderMain(); return; }
+  // 다른 창에서 로그아웃함 → 이 창도
+  if (e.key && /^sb-.+-auth-token$/.test(e.key) && !e.newValue && S.entered && api && api.peekUid && !api.peekUid()) leaveApp();
+});
+
+function lockNow() {
+  if (S.locked) return;
+  S.locked = true; S.lockNew = 0;
+  lsSet(LOCKED_KEY, '1');
+  try { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); } catch { /* 없음 */ }
+  try { app.inert = true; } catch { /* 지원 안 함 */ }
+  app.setAttribute('aria-hidden', 'true');
+  refreshTitle();
+  renderLock();
+}
+function lockWhoHtml() { return S.me ? `${esc(S.me.display_name)} <span>@${esc(S.me.username)}</span>` : ''; }
+function updateLockWho() { const el = $('#lockWho'); if (el) el.innerHTML = lockWhoHtml(); }
+function updateLockNew() {
+  const el = $('#lockNew'); if (!el) return;
+  const n = S.lockNew || 0;
+  el.hidden = !n;
+  el.innerHTML = n ? `${ic('chat', 16)}잠겨 있는 동안 새 메시지 ${n > 99 ? '99+' : n}개가 왔어요` : '';
+}
+function renderLock() {
+  let el = $('#lockScr');
+  if (!el) { el = document.createElement('div'); el.id = 'lockScr'; el.className = 'lock-scr'; document.body.appendChild(el); }
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', `${APP} 잠금`);
+  // 비밀번호 칸: 브라우저에 저장된 비밀번호가 저절로 채워지지 않게 (회사 PC 등) — 한글 입력도 저절로 꺼짐
+  const ac = /Safari/.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Edg/.test(navigator.userAgent) ? 'one-time-code' : 'new-password';
+  el.innerHTML = `<div class="lock-card">
+      <div class="lock-ic">${ic('lock', 30)}</div>
+      <h2>${esc(APP)}이 잠겨 있어요</h2>
+      <p class="lock-who" id="lockWho">${lockWhoHtml()}</p>
+      <div class="lock-main" id="lockMain">
+        <div class="field" data-field="lockpw"><label for="lockPw">로그인 비밀번호</label>
+          <input class="input" id="lockPw" name="kk-lock-${Date.now().toString(36)}" type="password" autocomplete="${ac}" placeholder="비밀번호를 입력하세요" autocapitalize="off" spellcheck="false">
+          <div class="field-err" id="lockErr"></div></div>
+        <button type="button" class="btn" id="lockBtn">잠금 풀기</button>
+        <div class="lock-new" id="lockNew" hidden></div>
+        <button type="button" class="forgot-btn lock-out" id="lockForgot">비밀번호가 생각나지 않아요</button>
+      </div>
+      <div class="lock-main" id="lockAsk" hidden>
+        <p class="lock-desc">로그아웃한 뒤 로그인 화면의 <b>'비밀번호를 잊었어요'</b>에서 비밀번호를 다시 정할 수 있어요. 대화 내용은 그대로 남아 있어요.</p>
+        <div class="two"><button type="button" class="btn gray" id="lockAskNo">취소</button><button type="button" class="btn" id="lockAskYes">로그아웃</button></div>
+      </div>
+    </div>`;
+  const inp = $('#lockPw', el);
+  $('#lockBtn', el).onclick = () => tryUnlock();
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); tryUnlock(); } });
+  inp.addEventListener('input', () => setLockErr(''));
+  $('#lockForgot', el).onclick = () => { $('#lockMain', el).hidden = true; $('#lockAsk', el).hidden = false; };
+  $('#lockAskNo', el).onclick = () => { $('#lockAsk', el).hidden = true; $('#lockMain', el).hidden = false; };
+  $('#lockAskYes', el).onclick = (ev) => { ev.currentTarget.disabled = true; lockLogout(); };
+  updateLockNew();
+  if (IS_PC && !document.hidden) setTimeout(() => { if (S.locked && inp.isConnected) { try { inp.focus(); } catch { /* 없음 */ } } }, 60);
+}
+function setLockErr(msg) {
+  const f = $('#lockScr [data-field="lockpw"]'); const e = $('#lockErr');
+  if (f) f.classList.toggle('err', !!msg);
+  if (e) e.innerHTML = msg ? `${ic('alert', 16, 'flex:none')}${esc(msg)}` : '';
+}
+let unlocking = false;
+async function tryUnlock() {
+  if (unlocking || !S.locked) return;
+  const inp = $('#lockPw'); const btn = $('#lockBtn');
+  if (!inp || !btn) return;
+  const pw = inp.value;
+  if (!pw) { setLockErr('비밀번호를 입력해 주세요'); inp.focus(); return; }
+  if (!navigator.onLine) { setLockErr('인터넷에 연결된 뒤 다시 시도해 주세요'); return; }
+  unlocking = true; btn.disabled = true; btn.innerHTML = '<span class="spin-sm" style="width:18px;height:18px;border-width:2.5px;border-color:rgba(12,59,48,.25);border-top-color:#0C3B30"></span>';
+  let ok = false; let err = null;
+  try { ok = await api.verifyPassword(pw, await getCaptchaToken()); } catch (e) { err = e; }
+  unlocking = false;
+  if (!S.locked) return;   // 그사이 다른 창에서 풀었거나 로그아웃됨
+  const b = $('#lockBtn'); if (b) { b.disabled = false; b.textContent = '잠금 풀기'; }
+  if (err) { setLockErr(err.message || '확인하지 못했어요. 잠시 뒤 다시 시도해 주세요'); return; }
+  if (ok) { lsSet(LOCK_FAIL_KEY, null); unlockAll(); return; }
+  const n = (Number(lsGet(LOCK_FAIL_KEY)) || 0) + 1;
+  lsSet(LOCK_FAIL_KEY, String(n));
+  const i2 = $('#lockPw'); if (i2) i2.value = '';
+  if (n >= LOCK_MAX_FAIL) {
+    await lockLogout();
+    toast(`비밀번호를 ${LOCK_MAX_FAIL}번 틀려서 로그아웃했어요. 다시 로그인해 주세요`, { error: true, ms: 6000 });
+    return;
+  }
+  setLockErr(`비밀번호가 맞지 않아요. ${LOCK_MAX_FAIL - n}번 더 틀리면 로그아웃돼요`);
+  if (i2) i2.focus();
+}
+function unlockAll() {
+  lsSet(LOCKED_KEY, null);
+  lsSet(UNLOCK_KEY, String(Date.now()));
+  unlockHere();
+}
+function unlockHere() {
+  if (!S.locked) return;
+  S.locked = false; S.lockNew = 0;
+  try { app.inert = false; } catch { /* 지원 안 함 */ }
+  app.removeAttribute('aria-hidden');
+  const el = $('#lockScr'); if (el) el.remove();
+  markActivityNow();
+  refreshTitle();
+  if (S.room && !document.hidden) markReadSoon();
+}
+// 잠금 화면에서 로그아웃 (비밀번호를 잊음 · 여러 번 틀림)
+async function lockLogout() {
+  lsSet(LOCK_FAIL_KEY, null);
+  try { await detachPush(); } catch { /* 무시 */ }
+  try { await api.signOut(); } catch { /* 무시 */ }
+  leaveApp();
+}
+// 로그인 화면이 됨 → 잠금 기록을 모두 지움
+function clearLockState() {
+  S.locked = false; S.lockNew = 0;
+  try { app.inert = false; } catch { /* 지원 안 함 */ }
+  app.removeAttribute('aria-hidden');
+  const el = $('#lockScr'); if (el) el.remove();
+  lockAct = lockActSaved = 0;
+  lsSet(LOCKED_KEY, null); lsSet(LOCK_ACT_KEY, null); lsSet(LOCK_FAIL_KEY, null);
+}
+function showLockSettings() {
+  const cur = lockMins();
+  const row = ([n, label]) => `<button class="snd-row ${cur === n ? 'on' : ''}" data-lockm="${n}" role="radio" aria-checked="${cur === n}"><span>${esc(n ? `${label} 동안 쓰지 않으면` : label)}${n === lockDefault() ? ' <small style="color:var(--ink3)">기본</small>' : ''}</span><span class="ck">${ic('check', 16)}</span></button>`;
+  openSheet({
+    title: '자동 잠금',
+    body: `<p class="sheet-desc" style="margin-top:0">정해 둔 시간 동안 ${esc(APP)}을 쓰지 않으면 화면을 잠가요. 다시 열 때는 <b>로그인 비밀번호</b>를 입력해요. 회사처럼 여럿이 쓰는 컴퓨터에서 대화를 지켜 줘요.</p>
+      <div class="card snd-list" role="radiogroup" aria-label="자동 잠금">${LOCK_OPTS.map(row).join('')}</div>
+      <p class="sheet-desc">이 ${IS_PC ? '컴퓨터' : '휴대폰'}에만 적용돼요.${IS_PC ? ' 끼리톡 창과 대화방 창이 함께 잠겨요.' : ''} 잠겨 있는 동안 온 메시지는 내용 없이 개수만 보여요.</p>
+      <div class="two" style="margin-top:6px"><button class="btn gray" data-x="lock-now">${ic('lock', 18)}지금 잠그기</button><button class="btn" data-close>확인</button></div>`,
+    onMount(sheet) {
+      sheet.addEventListener('click', (e) => {
+        if (e.target.closest('[data-x="lock-now"]')) { closeAllSheets(); markActivityNow(); lockNow(); return; }
+        const b = e.target.closest('[data-lockm]'); if (!b) return;
+        const n = Number(b.dataset.lockm);
+        if (!LOCK_OPTS.some((x) => x[0] === n)) return;
+        const ok = n === lockDefault() ? lsSet(LOCK_KEY, null) : lsSet(LOCK_KEY, n ? String(n) : 'off');
+        if (!ok) toast('이 브라우저에서는 저장되지 않아 다시 열면 원래대로 돌아가요', { error: true });
+        markActivityNow();   // 바꾼 때부터 다시 셈
+        $$('[data-lockm]', sheet).forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+        if (S.tab === 'more' && !S.room) renderMain();
+      });
+    },
+  });
+}
+
 function showDisplaySettings() {
   const row = (attr, k, label, on) => `<button class="snd-row ${on ? 'on' : ''}" ${attr}="${k}" role="radio" aria-checked="${on}"><span>${esc(label)}</span><span class="ck">${ic('check', 16)}</span></button>`;
   const demo = () => {
@@ -1875,6 +2100,7 @@ function leaveApp() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   renderAuth();
   setOffline(!navigator.onLine);
+  if (WIN_ROOM) { try { window.close(); } catch { /* 없음 */ } }   // v1.46: 로그아웃됨 → PC 대화방 창은 닫음
 }
 
 function buildShell() {
@@ -1901,6 +2127,11 @@ function route() {
   if (!S.entered || !$('#main')) return;
   const h = location.hash;
   const m = h.match(/^#\/room\/([0-9a-f-]{36})$/i);
+  if (WIN_ROOM && !m) {   // v1.46: PC 대화방 창 — 대화방이 아닌 곳으로 가면 창을 닫음 (주소가 비었으면 그 방으로)
+    if (!h || h === '#' || h === '#/') { try { history.replaceState(history.state, '', '#/room/' + WIN_ROOM); } catch { /* 없음 */ } route(); return; }
+    leaveRoomWindow(h);
+    return;
+  }
   if (m) {
     if (!S.room || S.room.id !== m[1]) openRoom(m[1]);
     return;
@@ -1920,9 +2151,101 @@ function route() {
   if (S.tab === 'ads') loadAds();   // v1.16: 광고 탭을 열 때마다 새로 불러옴
 }
 window.addEventListener('hashchange', route);
-function go(hash) { afterBack(() => { if (location.hash !== hash) location.hash = hash; else route(); }); }
-function goRoom(id) { closeAllSheets(); S.fromList = !(S.room); go('#/room/' + id); }
+function go(hash) {
+  const rm = /^#\/room\/([0-9a-f-]{36})$/i.exec(hash || '');
+  if (rm && IS_PC && rm[1].toLowerCase() !== WIN_ROOM) { goRoom(rm[1]); return; }   // v1.46: PC는 대화방을 새 창으로
+  if (WIN_ROOM && !rm && showMainWindow(hash)) return;   // v1.46: 대화방 창에서 목록·더보기 등으로 → 끼리톡 창을 보여 줌
+  afterBack(() => { if (location.hash !== hash) location.hash = hash; else route(); });
+}
+function goRoom(id) {
+  closeAllSheets();
+  id = String(id || '').toLowerCase();
+  if (IS_PC && id !== WIN_ROOM && openRoomWindow(id)) return;   // v1.46: 카카오톡 PC처럼 별도의 창으로
+  if (WIN_ROOM && id !== WIN_ROOM) { switchRoomWindow(id); return; }   // 새 창이 막힘 → 이 대화방 창에서 그 방으로
+  S.fromList = !(S.room);
+  afterBack(() => { const hash = '#/room/' + id; if (location.hash !== hash) location.hash = hash; else route(); });
+}
+// ---------------------------------------------------------------------
+// v1.46: PC — 대화방을 별도의 창으로 (카카오톡 PC처럼). 같은 방을 다시 누르면 열린 창을 앞으로
+// ---------------------------------------------------------------------
+const roomWins = new Map();   // 방ID → 연 창
+function roomWinUrl(id) { return `./?w=room&r=${id}#/room/${id}`; }
+function openRoomWindow(id) {
+  if (!ROOM_RE.test(id)) return false;
+  const old = roomWins.get(id);
+  if (old && !old.closed) { try { old.focus(); return true; } catch { roomWins.delete(id); } }
+  // 사용자가 직접 누른 때만 (알림 등으로 저절로 열면 '팝업 차단'이 뜸 → 이 창에서 열기)
+  if (navigator.userActivation && !navigator.userActivation.isActive) return false;
+  let w = null;
+  try {
+    const sw = (window.screen && (screen.availWidth || screen.width)) || 1280;
+    const sh = (window.screen && (screen.availHeight || screen.height)) || 800;
+    const W = Math.min(440, sw); const H = Math.min(740, Math.max(480, sh - 80));
+    const n = [...roomWins.values()].filter((x) => x && !x.closed).length % 6;   // 여러 개를 열면 조금씩 비켜서
+    const sx = Number(window.screenX) || 0; const ow = Number(window.outerWidth) || 0;
+    let left = sx + ow + 12 + n * 28;
+    if (left + W > sw) left = Math.max(0, Math.min(sw - W, sx + 60 + n * 28));
+    const top = Math.max(0, Math.min(sh - H, (Number(window.screenY) || 0) + 20 + n * 28));
+    w = window.open(roomWinUrl(id), 'kkiri-room-' + id, `popup=yes,width=${W},height=${H},left=${Math.round(left)},top=${Math.round(top)}`);
+  } catch { w = null; }
+  if (!w) return false;   // 팝업이 막힘 → 이 창에서 열기
+  roomWins.set(id, w);
+  try { w.focus(); } catch { /* 없음 */ }
+  return true;
+}
+// 대화방 창이 다른 방을 보여 주게 (새 창을 열 수 없을 때)
+function switchRoomWindow(id) {
+  WIN_ROOM = id;
+  try { history.replaceState(null, '', `${location.pathname}?w=room&r=${id}#/room/${id}`); } catch { /* 없음 */ }
+  S.fromList = false;
+  route();
+}
+// 대화방 창 닫기 — 닫히지 않으면(직접 주소로 연 창 등) 이 창을 보통 끼리톡 화면으로 바꿈
+function leaveRoomWindow(hash) {
+  try { window.close(); } catch { /* 없음 */ }
+  setTimeout(() => {
+    if (!WIN_ROOM) return;
+    WIN_ROOM = null;
+    document.documentElement.classList.remove('win-room');
+    const to = /^#\/(friends|chats|ads|more|admin)/.test(hash || '') ? hash : '#/chats';
+    try { history.replaceState(null, '', location.pathname + to); } catch { /* 없음 */ }
+    if (S.room) closeRoom();
+    refreshTitle();
+    if (S.entered && $('#main')) route();
+  }, 300);
+}
+// 대화방 창에서 목록·더보기 등으로 가려고 함 → 끼리톡(목록) 창을 앞으로 보여 주고 그 화면으로
+function showMainWindow(hash) {
+  try {
+    const o = window.opener;
+    if (o && !o.closed && o.location.origin === location.origin && typeof o.__kkiriGo === 'function') { o.__kkiriGo(hash); o.focus(); return true; }
+  } catch { /* 다른 창에 접근 못 함 */ }
+  try { const w = window.open('./' + hash, 'kkiri-main'); if (w) { try { w.focus(); } catch { /* 없음 */ } return true; } } catch { /* 없음 */ }
+  return false;
+}
+// 같은 PC의 끼리톡 창끼리 알림 (읽음 등)
+let winCh = null;
+try { if (window.BroadcastChannel) winCh = new BroadcastChannel('kkiri-win'); } catch { winCh = null; }
+function winSync(msg) { if (winCh && S.uid) { try { winCh.postMessage({ ...msg, uid: S.uid }); } catch { /* 없음 */ } } }
+if (winCh) {
+  winCh.onmessage = (e) => {
+    const d = e.data || {};
+    if (!S.entered || d.uid !== S.uid) return;
+    if (d.t === 'read' && typeof d.room === 'string') {
+      const r = S.rooms.find((x) => x.room_id === d.room);
+      if (r && r.unread) { r.unread = 0; updateBadges(); scheduleMain(); }
+    }
+    if (d.t === 'gone' && typeof d.room === 'string' && S.rooms.some((x) => x.room_id === d.room)) {
+      S.rooms = S.rooms.filter((x) => x.room_id !== d.room);
+      updateBadges(); scheduleMain();
+      if (WIN_ROOM && WIN_ROOM === d.room) leaveRoomWindow('#/chats');
+      else if (S.room && S.room.id === d.room && !WIN_ROOM) { closeRoom(); S.fromList = false; afterBack(() => location.replace('#/chats')); }
+    }
+  };
+}
+window.__kkiriGo = (hash) => { if (!WIN_ROOM && S.entered && typeof hash === 'string' && /^#\//.test(hash)) go(hash); };
 function backFromRoom() {
+  if (WIN_ROOM) { leaveRoomWindow('#/chats'); return; }   // v1.46: PC 대화방 창은 닫기
   if (S.fromList) { S.fromList = false; appBack(); }   // v1.28: 닫힌 창의 기록은 건너뛰고 되돌림
   else afterBack(() => location.replace('#/' + (S.tab || 'chats')));
 }
@@ -2000,7 +2323,7 @@ function updateBadges() {
   setBadge(total);
 }
 function setBadge(n) {
-  document.title = n ? `(${n}) ${APP}` : APP;
+  S.badgeN = n; refreshTitle();
   try { if (n) navigator.setAppBadge?.(n); else navigator.clearAppBadge?.(); } catch { /* 지원 안 함 */ }
   // v1.32.2: 다 읽었으면 휴대폰 알림창에 남은 끼리톡 알림도 지움 → 갤럭시 앱 아이콘의 숫자도 함께 사라짐
   if (!n && S.roomsLoaded && !document.hidden) clearShownNotifs();
@@ -2216,6 +2539,7 @@ function renderMore(head, body) {
         <button class="ibtn" data-act="copy-id" aria-label="아이디 복사" style="border-radius:12px;color:var(--ink3)">${ic('copy', 18)}</button></div>
       <button class="item" data-act="phone"><span class="tile sky">${ic('phone', 19)}</span><span class="label">휴대폰 번호</span><span class="val" id="phoneVal">${S.phone === undefined ? '' : S.phone ? esc(maskPhone(S.phone.phone)) : '등록하기'}</span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
       <button class="item" data-act="change-password"><span class="tile lav">${ic('lock', 19)}</span><span class="label">비밀번호 변경</span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+      ${api.verifyPassword ? `<button class="item" data-act="auto-lock"><span class="tile mint">${ic('lock', 19)}</span><span class="label">자동 잠금<span class="sub">${esc(lockSub())}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
       ${api.createRecoveryCode && !dbOutdated() ? `<button class="item" data-act="recovery-code"><span class="tile mint">${ic('key', 19)}</span><span class="label">비밀번호 복구 코드<span class="sub">${S.sec ? (S.sec.recovery ? `${esc(fmtDate(S.sec.recovery_at))}에 만들었어요` : '비밀번호를 잊었을 때 혼자 바로 찾을 수 있어요') : '비밀번호를 잊었을 때 혼자 바로 찾을 수 있어요'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
       <div class="item tap" data-act="notif-row"><span class="tile peach">${ic('bell', 19)}</span><span class="label">알림<span class="sub">${nb ? esc(nb.text) : notifSub(on)}</span></span>
         <button class="switch ${on ? 'on' : ''}${nb ? ' busy' : ''}" data-act="notif" role="switch" aria-checked="${on}" aria-busy="${nb ? 'true' : 'false'}" aria-label="새 메시지 알림"></button></div>
@@ -2351,7 +2675,7 @@ async function openRoom(id) {
   const el = $('#room');
   el.hidden = false;
   el.innerHTML = `
-    <div class="bar"><button class="ibtn" data-act="room-back" aria-label="뒤로">${ic('back', 24)}</button>
+    <div class="bar">${WIN_ROOM ? `<button class="ibtn" data-act="room-back" aria-label="창 닫기">${ic('x', 22)}</button>` : `<button class="ibtn" data-act="room-back" aria-label="뒤로">${ic('back', 24)}</button>`}
       <div class="ttl" id="roomTitle"></div>
       <button class="ibtn" data-act="room-mute" id="roomMuteBtn" aria-label="이 방 알림 끄기" hidden>${ic('bell', 22)}</button>
       <button class="ibtn" data-act="room-menu" id="roomMenuBtn" aria-label="채팅방 메뉴" hidden>${ic('menu', 24)}</button></div>
@@ -2437,6 +2761,7 @@ const roomOthers = () => S.room.members.filter((m) => m.id !== S.uid).map((m) =>
 function renderRoomHeader() {
   const info = S.room.info;
   const name = roomName(info, roomOthers());
+  if (WIN_ROOM) refreshTitle();   // v1.46: PC 대화방 창 제목(작업 표시줄)
   $('#roomTitle').innerHTML = `${info.is_notice ? `<span class="mega-dot">${ic('mega', 16)}</span>` : ''}<span class="t">${esc(name)}</span>${info.is_group && !info.is_notice ? `<span class="c">${S.room.members.length}</span>` : ''}${isMuted(S.room.id) ? `<span class="mute-ic" aria-label="알림 꺼짐">${ic('belloff', 16)}</span>` : ''}`;
   const mb = $('#roomMuteBtn');
   if (mb) { const m = isMuted(S.room.id); mb.innerHTML = ic(m ? 'belloff' : 'bell', 22); mb.setAttribute('aria-label', m ? '이 방 알림 켜기' : '이 방 알림 끄기'); mb.classList.toggle('off', m); }
@@ -2723,12 +3048,13 @@ let readTimer = null;
 function markReadSoon() {
   clearTimeout(readTimer);
   readTimer = setTimeout(async () => {
-    if (!S.room || document.hidden) return;
+    if (!S.room || document.hidden || S.locked) return;   // v1.46: 잠겨 있으면 읽음으로 하지 않음
     const id = S.room.id;
     try { await api.markRead(id); } catch (e) { console.warn(e); }
     clearShownNotifs(id);   // v1.32.2: 이 방에서 온 알림은 알림창에서 지움
     const r = S.rooms.find((x) => x.room_id === id);
     if (r && r.unread) { r.unread = 0; updateBadges(); scheduleMain(); }
+    winSync({ t: 'read', room: id });   // v1.46: PC — 끼리톡(목록) 창의 안 읽은 숫자도 바로 지움
   }, 600);
 }
 
@@ -2794,7 +3120,7 @@ function applyToList(m) {
   if (S.listSeen.size > 3000) S.listSeen = new Set([...S.listSeen].slice(-1000));
   r.last_message = KIND_LABEL[m.kind] || String(m.content).slice(0, 100);
   r.last_message_at = m.created_at;
-  const viewing = S.room && S.room.id === m.room_id && !document.hidden;
+  const viewing = S.room && S.room.id === m.room_id && !document.hidden && !S.locked;
   if (m.sender_id !== S.uid && !viewing) r.unread = (r.unread || 0) + 1;
   S.rooms.sort(roomOrder);
   updateBadges();
@@ -2803,6 +3129,13 @@ function applyToList(m) {
 }
 // 메시지가 몰려 와도 목록은 0.2초에 한 번만, 바뀐 줄만 다시 그림
 let mainTimer = 0; let mainLast = 0;
+// v1.46: 창 제목 — 잠겨 있으면 이름만, PC 대화방 창은 방 이름, 그 밖에는 안 읽은 수
+function refreshTitle() {
+  if (S.locked) { document.title = APP; return; }
+  if (WIN_ROOM && S.room && S.room.id === WIN_ROOM && S.room.info) { try { document.title = `${roomName(S.room.info, roomOthers())} - ${APP}`; return; } catch { /* 아래로 */ } }
+  const n = S.badgeN || 0;
+  document.title = n ? `(${n}) ${APP}` : APP;
+}
 function scheduleMain() {
   if (mainTimer) return;
   mainTimer = setTimeout(() => requestAnimationFrame(() => {
@@ -4194,20 +4527,28 @@ async function syncChanges(R) {
   } catch (e) { console.warn(e); } finally { R.chgBusy = false; }
 }
 
+// v1.46: 이 창을 지금 보고 있는지 — PC는 창이 앞에 있고 사용 중일 때만 (서비스 워커의 알림 기준과 같음)
+function winActive() {
+  if (document.hidden) return false;
+  if (!IS_PC) return true;
+  try { return document.hasFocus(); } catch { return true; }
+}
 function maybeNotify(m) {
   if (!S.entered || m.sender_id === S.uid || m.kind === 'system') return;
   if (isMuted(m.room_id)) return;   // v1.15: 알림 꺼 둔 방
   if (isBlocked(m.sender_id)) return;   // v1.17: 차단한 사람
   const inRoom = S.room && S.room.id === m.room_id;
-  if (inRoom && !document.hidden) return;
+  const active = winActive();   // v1.46: PC는 '지금 이 창을 쓰는 중'일 때만 (다른 프로그램을 쓰는 중이면 컴퓨터 알림으로)
+  if (inRoom && active && !S.locked) return;
   const sender = profileOf(m.sender_id);
   const r = S.rooms.find((x) => x.room_id === m.room_id);
   const name = r && r.is_notice ? `${APP} 운영팀` : (sender ? sender.display_name : '새 메시지');
   const title = r && r.is_group ? `${name} · ${roomName(r, r.members || [])}` : name;
   const text = KIND_LABEL[m.kind] ? previewText(KIND_LABEL[m.kind]) : m.content;
 
-  if (document.hidden) {
+  if (!active) {
     if (S.pushOn) return; // 서버 알림(Web Push)이 대신 보여 줌
+    if (WIN_ROOM && !inRoom) return;   // v1.46: PC 대화방 창은 자기 방만 (다른 방 알림은 끼리톡 창이)
     if (localNotifOk()) {
       const [nt, nb] = notifContent(title, text.slice(0, 120));   // v1.39: 알림 내용 설정
       navigator.serviceWorker.ready.then((reg) => reg.showNotification(nt, {
@@ -4216,6 +4557,9 @@ function maybeNotify(m) {
         data: { url: './#/room/' + m.room_id },
       })).catch(() => {});
     }
+  } else if (S.locked) {   // v1.46: 잠겨 있으면 내용은 보여 주지 않고 소리와 개수만
+    S.lockNew = (S.lockNew || 0) + 1; updateLockNew();
+    alertFeedback();
   } else {
     toastMsg({ person: r && r.is_notice ? null : (sender || { id: m.sender_id, display_name: '?' }), title, body: text.split('\n')[0], onClick: () => goRoom(m.room_id) });
     alertFeedback();   // v1.22: 앱을 보고 있을 때 고른 알림 소리·진동
@@ -4413,14 +4757,15 @@ function onFriend(p) {
   const person = { id: p.from_id, display_name: p.display_name || '누군가' };
   cacheProfile({ id: p.from_id, display_name: p.display_name, username: p.username });
   const text = `${person.display_name}님이 나를 친구로 추가했어요. 나도 추가하면 대화할 수 있어요`;
-  if (document.hidden) {
-    if (S.pushOn) return; // 서버 알림이 대신 보여 줌
+  if (!winActive()) {   // v1.46: PC는 이 창을 쓰는 중이 아니면 컴퓨터 알림으로
+    if (S.pushOn || WIN_ROOM) return; // 서버 알림이 대신 보여 줌 (PC 대화방 창은 끼리톡 창이)
     if (localNotifOk()) {
       const [nt, nb] = notifContent('친구 요청', text, 'friend');
       navigator.serviceWorker.ready.then((reg) => reg.showNotification(nt, { body: nb, tag: 'friend-' + p.from_id, icon: './icons/icon-192.png', badge: './icons/badge-72.png', data: { url: './#/friends' } })).catch(() => {});
     }
     return;
   }
+  if (S.locked) { alertFeedback(); return; }   // v1.46: 잠겨 있으면 내용은 보여 주지 않음
   toastMsg({ person, title: '친구 요청', body: text, onClick: () => go('#/friends') });
   alertFeedback();
 }
@@ -4565,6 +4910,7 @@ function showRoomMenu() {
             const res = await api.leaveRoom(R.id);
             S.rooms = S.rooms.filter((x2) => x2.room_id !== R.id);
             updateBadges();
+            winSync({ t: 'gone', room: R.id });   // v1.46: PC — 끼리톡(목록) 창에서도 바로 빼기
             S.fromList = false;
             S.tab = 'chats';
             afterBack(() => location.replace('#/chats'));
@@ -6153,14 +6499,15 @@ function onConnected(p) {
   const invite = p.via === 'invite';
   const text = invite ? `${person.display_name}님이 내 초대 링크로 친구가 됐어요. 이제 대화할 수 있어요`
     : `관리자가 ${person.display_name}님과 친구로 연결해 줬어요. 이제 대화할 수 있어요`;
-  if (document.hidden) {
-    if (S.pushOn) return;   // 서버 알림이 대신 보여 줌
+  if (!winActive()) {   // v1.46
+    if (S.pushOn || WIN_ROOM) return;   // 서버 알림이 대신 보여 줌
     if (localNotifOk()) {
       const [nt, nb] = notifContent(invite ? '새 친구' : '친구 연결', text, 'conn');
       navigator.serviceWorker.ready.then((reg) => reg.showNotification(nt, { body: nb, tag: 'conn-' + p.friend_id, icon: './icons/icon-192.png', badge: './icons/badge-72.png', data: { url: './#/friends' } })).catch(() => {});
     }
     return;
   }
+  if (S.locked) return;   // v1.46
   toastMsg({ person, title: invite ? '새 친구' : '친구 연결', body: text, onClick: () => showProfile(p.friend_id) });
 }
 
@@ -6327,6 +6674,7 @@ app.addEventListener('click', async (e) => {
     case 'notif-display': showDisplaySettings(); break;   // v1.39
     case 'font': showFontSettings(); break;   // v1.43
     case 'fsize': showFontSizeSettings(); break;   // v1.44
+    case 'auto-lock': showLockSettings(); break;   // v1.46
     case 'admin-purge-msgs': {   // v1.21
       if (!S.msgKeepDays) { toast('대화 보관 기간이 \'기간 없이\' 로 되어 있어요'); break; }
       if (!(await ask('기간 지난 대화를 지금 지울까요?', `보낸 지 ${S.msgKeepDays}일이 지난 대화(글)를 서버에서 지워요. 되돌릴 수 없어요.`, '지우기', true))) break;

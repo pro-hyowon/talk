@@ -117,6 +117,16 @@ export function createApi() {
     },
     async mySecurity() { return must(await sb.rpc('my_security')); },
     async clearTempPassword() { must(await sb.rpc('clear_temp_password')); },
+    // v1.46: 자동 잠금 풀기 — 지금 로그인한 계정의 비밀번호가 맞는지 (맞으면 true, 틀리면 false)
+    async verifyPassword(password, captchaToken) {
+      const { data } = await sb.auth.getSession();
+      const email = data && data.session && data.session.user && data.session.user.email;
+      if (!email) throw new Error('로그인 정보를 찾지 못했어요. 로그아웃한 뒤 다시 로그인해 주세요');
+      const r = await sb.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) });
+      if (!r.error) return true;
+      if (/Invalid login credentials/i.test(r.error.message || '')) return false;
+      throw friendly(r.error);
+    },
     async changePassword(current, password, captchaToken) {
       const { data } = await sb.auth.getUser();
       const email = data && data.user && data.user.email;
