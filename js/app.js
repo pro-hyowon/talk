@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.46.1';
+const VERSION = '1.47';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -43,7 +43,8 @@ if (IS_PC && !WIN_ROOM) { try { if (!window.name) window.name = 'kkiri-main'; } 
 document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${SPRITE}</defs></svg>`);
 // v1.43: 글씨체 (이 기기에만 저장)
 const FONT_KEY = 'kkiri-font';
-const FONTS = [['gmarket', '기본', ''], ['system', '휴대폰 글씨체', '휴대폰에 설정된 글꼴']];
+const DEV_WORD = IS_PC ? '컴퓨터' : '휴대폰';   // v1.47: 안내 문구 — PC에서는 '컴퓨터'
+const FONTS = [['gmarket', '기본', ''], ['system', `${DEV_WORD} 글씨체`, `${DEV_WORD}에 설정된 글꼴`]];
 const fontPref = () => { try { return localStorage.getItem(FONT_KEY) === 'system' ? 'system' : 'gmarket'; } catch { return 'gmarket'; } };
 function applyFont(v = fontPref()) {
   if (v === 'system') document.documentElement.setAttribute('data-font', 'system');
@@ -498,6 +499,8 @@ function notifOn() {
   if (IN_APP) return !!S.pushOn && !appNotifBlocked() && nat.perm === 'granted';   // v1.35
   if (!('Notification' in window)) return false;
   // v1.32: 일부 휴대폰·스토어 앱은 허용한 뒤에도 권한 값이 바로 바뀌지 않음 → 알림 구독이 끝났으면 켜짐으로 봄 (차단만 아니면)
+  // v1.47: PC — 알림 서비스(구독)에 연결하지 못해도 허용만 됐으면 켜짐 (끼리톡 창이 켜져 있는 동안 컴퓨터가 직접 알림)
+  if (IS_PC && Notification.permission === 'granted') return true;
   if (push.supported()) return !!S.pushOn && Notification.permission !== 'denied';
   return Notification.permission === 'granted';
 }
@@ -812,7 +815,17 @@ function phoneBlockSteps(env, sure = true) {
     <li>바꾼 뒤 아래 <b>다시 테스트</b>를 눌러 확인</li></ol>`;
 }
 const NOT_ARRIVE_HTML = (sure) => `<p>${sure ? '서버는 알림을 보냈는데 이 휴대폰까지 도착하지 않았어요.' : '서버 발송 결과를 확인하지 못했어요.'} 아래를 차례로 해 보세요.</p><ol><li>와이파이·데이터가 잘 되는지 확인</li><li><b>절전 모드</b>·<b>데이터 절약</b>을 잠깐 끄기</li><li>플레이 스토어에서 <b>Google Play 서비스</b>를 최신으로 업데이트</li><li>잠시 뒤 아래 <b>다시 테스트</b></li></ol>`;
+// v1.47: PC — 알림을 막아 둔 경우 푸는 곳
+function pcUnblockSteps() {
+  return `<ol><li><b>${esc(APP)} 창(설치한 앱)</b>: 창 맨 위 오른쪽 <b>⋮</b>(또는 <b>···</b>) → <b>앱 정보</b>(또는 '사이트 설정') → <b>알림</b> → <b>허용</b></li>
+    <li><b>브라우저에서 쓰는 중</b>: 주소창 왼쪽의 <b>자물쇠·조절 모양</b> 아이콘 → <b>알림</b> → <b>허용</b></li>
+    <li>그래도 안 되면 <b>크롬</b>: ⋮ → 설정 → 개인정보 보호 및 보안 → 사이트 설정 → 알림 → <b>kkiritalk.com</b> 허용 · <b>엣지</b>: ··· → 설정 → 쿠키 및 사이트 권한 → 알림</li>
+    <li>${esc(APP)}으로 돌아와 아래 <b>다시 켜기</b>를 누름</li></ol>
+    <p class="nh-note"><b>윈도우</b> 설정 → 시스템 → 알림에서 알림과 <b>Chrome(또는 Edge)</b>이 켜져 있는지, <b>방해 금지</b>가 꺼져 있는지도 확인해 주세요.</p>`;
+}
 function notifHelpBody(reason, env) {
+  if (IS_PC && reason === 'denied') return { t: '알림이 막혀 있어요', h: `<p>이 컴퓨터의 브라우저에서 ${esc(APP)} 알림을 <b>차단</b>해 두어서 지금은 켤 수 없어요. 아래 순서로 풀어 주세요.</p>${pcUnblockSteps()}`, retry: true };
+  if (IS_PC && reason === 'dismissed') return { t: '알림 허용을 누르지 않았어요', h: `<p>알림을 켜려면 창 맨 위쪽에 뜨는 작은 창에서 <b>허용</b>을 눌러야 해요. 아래 <b>다시 켜기</b>를 누르고 <b>허용</b>을 눌러 주세요.</p><p class="nh-note">작은 창이 안 뜨면 창 맨 위의 <b>종(🔔) 모양</b>이나 <b>자물쇠·조절 모양</b> 아이콘을 눌러 알림을 <b>허용</b>으로 바꿔 주세요.</p>`, retry: true };
   switch (reason) {
     case 'inapp': return { t: '다른 앱 안에서 열려 있어요', h: `<p>카카오톡·네이버 같은 다른 앱 안의 화면에서는 알림을 켤 수 없어요.</p><ol><li>오른쪽 위 <b>⋮</b> 또는 <b>공유</b> → <b>다른 브라우저로 열기</b>(크롬)를 누름</li><li>열린 크롬에서 로그인하고 더보기 → 알림을 켬</li></ol>${phoneKind() === 'ios' ? '' : `<p class="nh-note">플레이 스토어에서 <b>${esc(APP)}</b> 앱을 설치하면 더 편해요.</p>`}`, retry: false };
     case 'ios-tab': return { t: '아이폰은 홈 화면에 추가해야 해요', h: '<p>아이폰은 사파리 화면에서는 알림을 받을 수 없어요. <b>홈 화면에 추가한 끼리톡</b>에서만 알림이 와요. (iOS 16.4 이상)</p><ol><li>사파리 아래쪽 <b>공유(□↑)</b> → <b>홈 화면에 추가</b></li><li>홈 화면에 생긴 끼리톡 아이콘으로 열고 로그인</li><li>더보기 → 알림을 켬</li></ol>', retry: false, install: true };
@@ -874,6 +887,42 @@ function notifBusy(on, text) {
 }
 let notifWorking = false;
 function notifDone() { notifWorking = false; S.notifBusy = null; renderMain(); }
+// v1.47: PC — 알림 허용을 묻는 작은 창이 어디 있는지 안내 (허용·차단을 고르면 저절로 닫힘)
+function showPcPermGuide() {
+  let closeIt = null;
+  openSheet({
+    title: '알림 허용을 눌러 주세요',
+    body: `<div class="notif-help"><p>${esc(APP)} 창 <b>맨 위쪽</b>(제목줄 또는 주소창 아래)에 <b>'알림 표시 — 허용 / 차단'</b> 작은 창이 떠 있어요. <b>허용</b>을 누르면 끝이에요.</p>
+      <p><b>작은 창이 안 보이면</b></p>
+      <ol><li>창 맨 위의 <b>종(🔔) 모양</b>(줄이 그어져 있을 수 있음) 또는 <b>자물쇠·조절 모양</b> 아이콘을 누름</li><li>알림을 <b>허용</b>으로 바꿈</li></ol>
+      <p class="nh-note">허용하면 이 안내는 저절로 닫혀요. 그다음부터 새 메시지가 오면 컴퓨터 화면 <b>오른쪽 아래</b>에 작은 알림 창이 떠요.</p></div>
+      <button class="btn line" data-close style="margin-top:12px">닫기</button>`,
+    onMount(sh, close) { closeIt = close; },
+  });
+  return () => { try { if (closeIt) closeIt(); } catch { /* 이미 닫힘 */ } };
+}
+// v1.47: PC 직접 알림 테스트 — 오른쪽 아래에 띄우고 보였는지 묻기
+function showPcLocalTest() {
+  if (!localNotifOk()) { showNotifHelp(Notification.permission === 'denied' ? 'denied' : 'dismissed'); return; }
+  navigator.serviceWorker.ready.then((reg) => reg.showNotification(`${APP} 테스트 알림`, {
+    body: '이 알림이 보이면 잘 되고 있어요', tag: 'kkiri-local-test', icon: './icons/icon-192.png', badge: './icons/badge-72.png', data: { url: './' },
+  })).catch(() => {});
+  openSheet({
+    title: '알림 테스트',
+    body: `<div class="notif-help"><h3>화면 오른쪽 아래를 확인해 주세요</h3><p>테스트 알림을 띄웠어요. 보이면 잘 되고 있어요.</p>
+      <p class="nh-note">지금은 알림 서비스에 연결하지 못해서(회사 인터넷 등) <b>${esc(APP)} 창이 켜져 있을 때</b>(작업 표시줄로 내려 둬도 됨) 알려 드려요. 창을 완전히 닫으면 알림이 오지 않아요.</p>
+      <p><b>알림이 안 보이면</b></p><ol><li><b>윈도우</b>: 설정 → 시스템 → 알림 → 알림 켜기, 목록에서 <b>Chrome</b>(또는 Edge) 켜기, <b>방해 금지</b> 끄기</li><li><b>맥</b>: 시스템 설정 → 알림 → 사용하는 브라우저 → 알림 허용, <b>집중 모드</b> 끄기</li></ol></div>
+      <button class="btn" data-close style="margin-top:12px">확인</button>`,
+  });
+}
+// v1.47: PC — 알림을 켜자마자 오른쪽 아래에 예시 알림을 한 번 보여 줌
+function showPcHello() {
+  if (!localNotifOk()) return;
+  navigator.serviceWorker.ready.then((reg) => reg.showNotification(`${APP} 알림이 켜졌어요`, {
+    body: '새 메시지가 오면 이렇게 화면 오른쪽 아래에 알려 드려요', tag: 'kkiri-hello',
+    icon: './icons/icon-192.png', badge: './icons/badge-72.png', data: { url: './' },
+  })).catch(() => {});
+}
 async function turnOnNotif() {
   if (notifWorking) return;
   if (IN_APP) { turnOnAppNotif(); return; }   // v1.35: 끼리톡 앱 2.0 — 앱 알림(구글 알림 서비스)
@@ -882,17 +931,25 @@ async function turnOnNotif() {
   setNotifOff(false);
   if (Notification.permission === 'denied') { renderMain(); showNotifHelp('denied'); return; }
   notifWorking = true;
-  notifBusy(true, '알림을 켜는 중이에요…');
+  notifBusy(true, IS_PC ? "창 위쪽에 뜬 작은 창에서 '허용'을 눌러 주세요" : '알림을 켜는 중이에요…');
   let ok = false; let perm = Notification.permission;
   try {
     if (perm !== 'granted') {
+      // v1.47: PC — 묻는 창이 창 맨 위(제목줄·주소창)에 작게 떠서 놓치기 쉬움 → 어디를 누르면 되는지 바로 안내
+      let guide = null;
+      const gT = IS_PC ? setTimeout(() => { guide = showPcPermGuide(); }, 1500) : 0;
       // 첫 번째 기다림이어야 아이폰에서도 권한 창이 열림. v1.33: 크롬이 주소창의 작은 종 모양으로만 묻는 경우 답이 안 올 수 있어 60초까지만 기다림
-      perm = await Promise.race([Promise.resolve(Notification.requestPermission()), new Promise((res) => setTimeout(() => res('timeout'), 60000))]);
+      try { perm = await Promise.race([Promise.resolve(Notification.requestPermission()), new Promise((res) => setTimeout(() => res('timeout'), IS_PC ? 120000 : 60000))]); }
+      finally { clearTimeout(gT); if (guide) guide(); }
       if (perm !== 'granted') { notifDone(); showNotifHelp(perm === 'denied' ? 'denied' : 'dismissed'); return; }
     }
     if (push.supported()) {
-      notifBusy(true, '휴대폰 알림 서비스에 연결하는 중이에요…');
-      ok = await enablePush({ granted: true });
+      notifBusy(true, IS_PC ? '알림 서비스에 연결하는 중이에요…' : '휴대폰 알림 서비스에 연결하는 중이에요…');
+      try { ok = await enablePush({ granted: true }); }
+      catch (pe) {   // v1.47: PC — 회사 인터넷 등에서 알림 서비스에 연결하지 못해도, 끼리톡 창이 켜져 있는 동안은 컴퓨터가 직접 알림
+        if (!IS_PC || pe.stage === 'save' || Notification.permission !== 'granted') throw pe;
+        console.warn('push (PC → 직접 알림)', pe); ok = true;
+      }
     } else ok = true;
   } catch (ex) {
     notifDone();
@@ -900,6 +957,11 @@ async function turnOnNotif() {
     return;
   }
   notifDone();
+  if (ok && notifOn() && IS_PC) {   // v1.47: PC — 어떻게 뜨는지 바로 보여 줌
+    toast(S.pushOn ? '알림을 켰어요. 화면 오른쪽 아래를 확인해 보세요' : '알림을 켰어요. 끼리톡 창이 켜져 있으면(내려 둬도) 알려 드려요', { ms: 4500 });
+    showPcHello();
+    return;
+  }
   if (ok && notifOn()) { toast('알림을 켰어요'); maybeSoundTip(); return; }
   // 켜졌어야 하는데 꺼져 보이면 — 원인을 남기고 안내 (운영자에게 알리기로 진단 정보 전달)
   const why = new Error(`켜기를 마쳤지만 꺼진 상태로 보여요 (요청 결과 ${perm}, 현재 권한 ${Notification.permission}, 구독 ${S.pushOn ? '됨' : '안 됨'})`);
@@ -930,6 +992,11 @@ async function runNotifTest() {
   const env = envKind();
   if (!('Notification' in window)) { showNotifHelp(env === 'inapp' ? 'inapp' : env === 'ios-tab' ? 'ios-tab' : 'unsupported'); return; }
   if (!api.sendTestPush || $('#ntBody')) return;   // 두 번 눌러도 한 번만
+  // v1.47: PC — 알림 서비스에 연결되지 않은 상태(직접 알림)면 이 컴퓨터에서 바로 테스트 알림을 띄워 봄
+  if (IS_PC && !S.pushOn && notifOn()) {
+    if (push.supported()) { try { await enablePush({ silent: true }); } catch (e) { console.warn('push', e); } }
+    if (!S.pushOn) { showPcLocalTest(); return; }
+  }
   if (!notifOn()) {
     if (Notification.permission === 'denied') { showNotifHelp('denied'); return; }
     if (await ask('먼저 알림을 켜 주세요', '알림이 꺼져 있어서 테스트할 수 없어요. 지금 알림을 켤까요?', '알림 켜기')) turnOnNotif();
@@ -1586,9 +1653,9 @@ function showFontSettings() {
       <span class="fr-demo">${esc(DEMO)}</span></button>`;
   openSheet({
     title: '글씨체',
-    body: `<p class="sheet-desc" style="margin-top:0">${esc(APP)}에서 쓰는 글씨체를 골라요. 고르는 즉시 바뀌고, 이 휴대폰에만 적용돼요.</p>
+    body: `<p class="sheet-desc" style="margin-top:0">${esc(APP)}에서 쓰는 글씨체를 골라요. 고르는 즉시 바뀌고, 이 ${DEV_WORD}에만 적용돼요.</p>
       <div class="card snd-list" role="radiogroup" aria-label="글씨체">${FONTS.map(row).join('')}</div>
-      <p class="sheet-desc">'휴대폰 글씨체'는 휴대폰 설정의 글꼴을 따라가요. 따로 내려받은 꾸밈 글꼴은 휴대폰에 따라 적용되지 않을 수 있어요. 이모티콘 속 글자는 바뀌지 않아요.</p>
+      <p class="sheet-desc">${IS_PC ? "'컴퓨터 글씨체'는 컴퓨터에 설정된 기본 글꼴(윈도우는 맑은 고딕 등)로 보여요." : "'휴대폰 글씨체'는 휴대폰 설정의 글꼴을 따라가요. 따로 내려받은 꾸밈 글꼴은 휴대폰에 따라 적용되지 않을 수 있어요."} 이모티콘 속 글자는 바뀌지 않아요.</p>
       <button class="btn" data-close style="margin-top:6px">확인</button>`,
     onMount(sheet) {
       sheet.addEventListener('click', (e) => {
@@ -1612,9 +1679,9 @@ function showFontSizeSettings() {
       <span class="fr-demo" style="font-size:calc(15px * ${m} * var(--fz, 1))">${esc(DEMO)}</span></button>`;
   openSheet({
     title: '글자 크기',
-    body: `<p class="sheet-desc" style="margin-top:0">${esc(APP)} 안의 글자 크기를 골라요. 고르는 즉시 바뀌고, 이 휴대폰에만 적용돼요.</p>
+    body: `<p class="sheet-desc" style="margin-top:0">${esc(APP)} 안의 글자 크기를 골라요. 고르는 즉시 바뀌고, 이 ${DEV_WORD}에만 적용돼요.</p>
       <div class="card snd-list" role="radiogroup" aria-label="글자 크기">${FSIZES.map(row).join('')}</div>
-      <p class="sheet-desc">'보통'은 휴대폰의 글자 크기 설정과 상관없이 ${esc(APP)}의 원래 크기예요.</p>
+      <p class="sheet-desc">'보통'은 ${IS_PC ? '화면 배율' : '휴대폰의 글자 크기'} 설정과 상관없이 ${esc(APP)}의 원래 크기예요.</p>
       <button class="btn" data-close style="margin-top:6px">확인</button>`,
     onMount(sheet) {
       sheet.addEventListener('click', (e) => {
@@ -1645,6 +1712,7 @@ const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return nu
 const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); return true; } catch { return false; } };
 const lockDefault = () => (IS_PC ? 10 : 0);
 function lockMins() {
+  if (!IS_PC) return 0;   // v1.47: 자동 잠금은 PC 전용
   const v = lsGet(LOCK_KEY);
   if (v === 'off') return 0;
   const n = Number(v);
@@ -1879,6 +1947,8 @@ function showSoundSettings() {
       <p class="sheet-desc" style="margin-top:0">${esc(APP)}을 켜 둔 채 다른 화면을 보고 있을 때 새 메시지가 오면 울려요. 눌러서 들어 보세요.</p>
       <div class="card snd-list">${SOUNDS.map(([k, l]) => `<button class="snd-row ${soundPref() === k ? 'on' : ''}" data-snd="${k}" role="radio" aria-checked="${soundPref() === k}"><span>${esc(l)}</span><span class="ck">${ic('check', 16)}</span></button>`).join('')}
         ${canVib ? `<div class="snd-row vib"><span>진동도 함께</span><button class="switch ${vibratePref() ? 'on' : ''}" data-vib role="switch" aria-checked="${vibratePref()}" aria-label="진동"></button></div>` : ''}</div>
+      ${IS_PC ? `<div class="snd-sec">다른 프로그램을 쓰는 중일 때 (컴퓨터 알림)</div>
+      <p class="sheet-desc" style="margin-top:0">화면 오른쪽 아래에 뜨는 알림의 소리는 컴퓨터 설정을 따라요. <b>윈도우</b>: 설정 → 시스템 → 알림 → <b>Chrome</b>(또는 Edge) → 소리 · <b>맥</b>: 시스템 설정 → 알림 → 사용하는 브라우저</p>` : `
       <div class="snd-sec">앱을 닫아 두었을 때 (휴대폰 알림)</div>
       ${IN_APP ? (knHas('setSound') ? `<p class="sheet-desc" style="margin-top:0">위에서 고른 소리가 <b>앱을 닫아 두었을 때 오는 알림</b>에도 똑같이 울려요. 기본은 <b>'끼톡 멜로디'</b>예요.</p>`
         : `<p class="sheet-desc" style="margin-top:0">${esc(APP)} 앱의 기본 알림 소리는 <b>'끼톡!'</b>이에요. 다른 소리로 바꾸려면 휴대폰 <b>설정 → 애플리케이션 → ${esc(APP)} → 알림 → 새 메시지 알림 → 소리</b>에서 바꿀 수 있어요.</p>`) : `
@@ -1887,7 +1957,7 @@ function showSoundSettings() {
       ${kind === 'ios' ? '' : `<div class="snd-sec">휴대폰 알림음을 끼리톡 소리로 바꾸기</div>
       <p class="sheet-desc" style="margin-top:0">소리 파일을 받아 두면 위 방법의 <b>소리</b> 화면에서 고를 수 있어요. (목록 맨 위의 <b>+</b> 또는 <b>내 소리 추가</b>를 누르고 '다운로드(Download)' 폴더의 kkitok 파일 선택)</p>
       <div class="snd-dl">${['kkitok2', 'kkitok'].map((k) => [k, SOUND_FILES[k]]).map(([k, [u, fn]]) => `<a class="btn line sm" href="${u}" download="${fn}" data-dl="${k}">${ic('download', 16)}${esc(soundLabel(k).replace(' (기본)', ''))} 받기</a>`).join('')}<a class="btn line sm" id="sndDlPick" href="#" hidden>${ic('download', 16)}<span></span></a></div>`}
-      <details class="snd-other"><summary>다른 휴대폰은?</summary>${Object.entries(PHONE_GUIDE).filter(([k]) => k !== kind && k !== 'pc').map(([, [n, h]]) => `<div class="snd-guide"><b>${n}</b>${h}</div>`).join('')}</details>`}
+      <details class="snd-other"><summary>다른 휴대폰은?</summary>${Object.entries(PHONE_GUIDE).filter(([k]) => k !== kind && k !== 'pc').map(([, [n, h]]) => `<div class="snd-guide"><b>${n}</b>${h}</div>`).join('')}</details>`}`}
       <button class="btn" data-close style="margin-top:14px">확인</button>`,
     onMount(sheet) {
       // v1.38: 브라우저 — 지금 고른 끼리톡 소리 파일도 받을 수 있게 (휴대폰 알림음으로 쓰려면)
@@ -1937,13 +2007,13 @@ function maybeAskNotif(tries = 0) {
     openSheet({
       title: '알림 받기', bare: true,
       body: `<div class="confirm notif-ask"><span class="notif-ask-ic">${ic('bell', 30)}</span><h3>새 메시지 알림을 켜 둘게요</h3>
-        <p>친구가 메시지를 보내면 앱을 닫아 두어도 바로 알려 드려요. 다음 화면에서 <b>허용</b>을 눌러 주세요.<br>원하지 않으면 더보기 → 알림에서 언제든 끌 수 있어요.</p></div>
+        <p>${IS_PC ? '친구가 메시지를 보내면 다른 프로그램을 쓰는 중에도 <b>화면 오른쪽 아래</b>에 작은 알림 창으로 알려 드려요. 이어서 창 위쪽에 뜨는 작은 창에서 <b>허용</b>을 눌러 주세요.' : '친구가 메시지를 보내면 앱을 닫아 두어도 바로 알려 드려요. 다음 화면에서 <b>허용</b>을 눌러 주세요.'}<br>원하지 않으면 더보기 → 알림에서 언제든 끌 수 있어요.</p></div>
         <div class="two"><button class="btn gray" data-no>나중에</button><button class="btn" data-yes>알림 받기</button></div>`,
       onMount(sheet, close) {
         $('[data-no]', sheet).onclick = () => { close(); toast('더보기 → 알림에서 언제든 켤 수 있어요'); };
         $('[data-yes]', sheet).onclick = () => {
           close();
-          if (IN_APP) { turnOnNotif(); return; }   // v1.35: 앱은 앱의 권한 창으로
+          if (IN_APP || IS_PC) { turnOnNotif(); return; }   // v1.35: 앱은 앱의 권한 창으로 · v1.47: PC는 허용 창 안내·직접 알림까지 하는 켜기로
           // 버튼을 누른 바로 그 순간에 권한 창을 띄워야 아이폰에서도 열림
           let req;
           try { req = Promise.resolve(Notification.requestPermission()); } catch (e) { req = Promise.reject(e); }
@@ -2049,7 +2119,7 @@ function askTerms() {
   });
 }
 
-const rtHandlers = () => ({ onMessage, onMemberUpdate, onStatus, onFriend, onKicked, onDeleted, onReaction, onConnected, onReport, onInquiry, onInquiryAdmin, onUnfriended, onEdited });
+const rtHandlers = () => ({ onMessage, onMemberUpdate, onStatus, onFriend, onKicked, onDeleted, onReaction, onConnected, onReport, onInquiry, onInquiryAdmin, onUnfriended, onEdited, onRoomTitle });
 // v1.27: 앱을 1분 넘게 안 보고 있고 알림(푸시)이 켜져 있으면 실시간 연결을 잠시 끊음
 //   → 휴대폰 데이터·배터리와 서버 동시 연결 수 절약 (그동안 새 메시지는 휴대폰 알림으로 옴). 다시 보면 바로 연결하고 놓친 것을 받아 옴
 let rtPauseT = null;
@@ -2509,6 +2579,7 @@ function chatRowHtml(r) {
 }
 
 function notifSub(on) {
+  if (on && IS_PC) return S.pushOn ? '새 메시지가 오면 컴퓨터 화면 오른쪽 아래에 알려 드려요' : '끼리톡 창이 켜져 있으면(내려 둬도) 화면 오른쪽 아래에 알려 드려요';   // v1.47
   if (on) return '새 메시지·친구 소식을 알려 드려요';
   if (IN_APP) {   // v1.35
     if (!PN()) return APP_UPDATE_NEEDED;
@@ -2516,8 +2587,20 @@ function notifSub(on) {
     return '꺼져 있어요. 켜면 새 메시지를 알려 드려요';
   }
   if (!('Notification' in window)) return '이 화면에서는 쓸 수 없어요 · 눌러서 방법 보기';
-  if (Notification.permission === 'denied' && !notifOffPref()) return '휴대폰(브라우저) 설정에서 알림이 막혀 있어요 · 눌러서 푸는 방법 보기';
-  return '꺼져 있어요. 켜면 새 메시지를 알려 드려요';
+  if (Notification.permission === 'denied' && !notifOffPref()) return IS_PC ? '브라우저 설정에서 알림이 막혀 있어요 · 눌러서 푸는 방법 보기' : '휴대폰(브라우저) 설정에서 알림이 막혀 있어요 · 눌러서 푸는 방법 보기';
+  return IS_PC ? '꺼져 있어요. 켜면 새 메시지를 화면 오른쪽 아래에 알려 드려요' : '꺼져 있어요. 켜면 새 메시지를 알려 드려요';
+}
+// v1.47: 기기 전용 메뉴 — PC에서는 PC 전용만, 휴대폰에서는 휴대폰 전용만 보임
+function deviceCardHtml() {
+  const chev = ic('chev', 18, 'color:#A3ABB6;flex:none');
+  const rows = [];
+  if (IS_PC) {
+    if (api.verifyPassword) rows.push(`<button class="item" data-act="auto-lock"><span class="tile mint">${ic('lock', 19)}</span><span class="label">자동 잠금<span class="sub">${esc(lockSub())}</span></span>${chev}</button>`);
+    if (!isStandalone()) rows.push(`<button class="item" data-act="install"><span class="tile mint">${ic('install', 19)}</span><span class="label">PC에 설치<span class="sub">바탕화면·작업 표시줄에 ${esc(APP)} 아이콘을 만들어요</span></span>${chev}</button>`);
+    return rows.length ? `<div class="card" id="devCard" data-dev="pc"><div class="card-head">PC 전용</div>${rows.join('')}</div>` : '';
+  }
+  if (!IN_APP && !isStandalone()) rows.push(`<button class="item" data-act="install"><span class="tile mint">${ic('install', 19)}</span><span class="label">홈 화면에 설치<span class="sub">앱처럼 바로 열고 알림도 받을 수 있어요</span></span>${chev}</button>`);
+  return rows.length ? `<div class="card" id="devCard" data-dev="phone"><div class="card-head">휴대폰 전용</div>${rows.join('')}</div>` : '';
 }
 function renderMore(head, body) {
   head.innerHTML = '<h1>더보기</h1>';
@@ -2539,20 +2622,19 @@ function renderMore(head, body) {
         <button class="ibtn" data-act="copy-id" aria-label="아이디 복사" style="border-radius:12px;color:var(--ink3)">${ic('copy', 18)}</button></div>
       <button class="item" data-act="phone"><span class="tile sky">${ic('phone', 19)}</span><span class="label">휴대폰 번호</span><span class="val" id="phoneVal">${S.phone === undefined ? '' : S.phone ? esc(maskPhone(S.phone.phone)) : '등록하기'}</span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
       <button class="item" data-act="change-password"><span class="tile lav">${ic('lock', 19)}</span><span class="label">비밀번호 변경</span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
-      ${api.verifyPassword ? `<button class="item" data-act="auto-lock"><span class="tile mint">${ic('lock', 19)}</span><span class="label">자동 잠금<span class="sub">${esc(lockSub())}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
       ${api.createRecoveryCode && !dbOutdated() ? `<button class="item" data-act="recovery-code"><span class="tile mint">${ic('key', 19)}</span><span class="label">비밀번호 복구 코드<span class="sub">${S.sec ? (S.sec.recovery ? `${esc(fmtDate(S.sec.recovery_at))}에 만들었어요` : '비밀번호를 잊었을 때 혼자 바로 찾을 수 있어요') : '비밀번호를 잊었을 때 혼자 바로 찾을 수 있어요'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
       <div class="item tap" data-act="notif-row"><span class="tile peach">${ic('bell', 19)}</span><span class="label">알림<span class="sub">${nb ? esc(nb.text) : notifSub(on)}</span></span>
         <button class="switch ${on ? 'on' : ''}${nb ? ' busy' : ''}" data-act="notif" role="switch" aria-checked="${on}" aria-busy="${nb ? 'true' : 'false'}" aria-label="새 메시지 알림"></button></div>
-      <button class="item" data-act="notif-sound"><span class="tile lemon">${ic('bell', 19)}</span><span class="label">알림 소리<span class="sub">${esc(soundLabel(soundPref()))}${vibratePref() && 'vibrate' in navigator ? ' · 진동' : ''} · 휴대폰 알림음 바꾸기</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+      <button class="item" data-act="notif-sound"><span class="tile lemon">${ic('bell', 19)}</span><span class="label">알림 소리<span class="sub">${esc(soundLabel(soundPref()))}${IS_PC ? ' · 끼리톡 창을 켜 두었을 때 울려요' : `${vibratePref() && 'vibrate' in navigator ? ' · 진동' : ''} · 휴대폰 알림음 바꾸기`}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
       ${api.setPushPrefs && !dbOutdated() && (IN_APP ? appPushReady() : push.supported()) ? `<button class="item" data-act="notif-display"><span class="tile sky">${ic('chat', 19)}</span><span class="label">알림 표시<span class="sub">${esc(dispSub())}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
-      ${api.sendTestPush && !dbOutdated() && (!IN_APP || appPushReady()) ? `<button class="item" data-act="notif-test"><span class="tile mint">${ic('send', 19)}</span><span class="label">알림 테스트<span class="sub">내 휴대폰으로 알림이 오는지 확인해요</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
-      ${isStandalone() ? '' : `<button class="item" data-act="install"><span class="tile mint">${ic('install', 19)}</span><span class="label">홈 화면에 설치</span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>`}
+      ${api.sendTestPush && !dbOutdated() && (!IN_APP || appPushReady()) ? `<button class="item" data-act="notif-test"><span class="tile mint">${ic('send', 19)}</span><span class="label">알림 테스트<span class="sub">이 ${IS_PC ? '컴퓨터로' : '휴대폰으로'} 알림이 오는지 확인해요</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>` : ''}
     </div>
     <div class="card">
       <div class="card-head">화면</div>
       <button class="item" data-act="fsize"><span class="tile lav">${ic('search', 19)}</span><span class="label">글자 크기<span class="sub">${esc((FSIZES.find((x) => x[0] === fsizePref()) || FSIZES[1])[1])}${fsizePref() === 'm' ? ' (기본)' : ''}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
-      <button class="item" data-act="font"><span class="tile lav">${ic('pencil', 19)}</span><span class="label">글씨체<span class="sub">${fontPref() === 'system' ? '휴대폰 글씨체' : '기본'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+      <button class="item" data-act="font"><span class="tile lav">${ic('pencil', 19)}</span><span class="label">글씨체<span class="sub">${fontPref() === 'system' ? `${DEV_WORD} 글씨체` : '기본'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
     </div>
+    ${deviceCardHtml()}
     <div class="card">
       <div class="card-head">고객 지원</div>
       <button class="item" data-act="blocks"><span class="tile pink">${ic('userx', 19)}</span><span class="label">차단한 사용자</span><span class="val">${S.blocks.size ? `${S.blocks.size}명` : ''}</span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
@@ -2643,13 +2725,15 @@ const isStandalone = () => IN_APP || matchMedia('(display-mode: standalone)').ma
 function showInstall() {
   const standalone = isStandalone();
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const steps = ios
-    ? [['Safari 아래쪽 공유 버튼 누르기', 'share', '#2C6FD6'], ['‘홈 화면에 추가’ 고르기', 'addsq', '#4A5463'], ['오른쪽 위 ‘추가’ 누르기', '', '']]
-    : [['크롬 오른쪽 위 메뉴(⋮) 누르기', '', ''], ['‘앱 설치’ 또는 ‘홈 화면에 추가’ 고르기', 'addsq', '#4A5463'], ['‘설치’ 누르기', '', '']];
+  const steps = IS_PC   // v1.47: PC
+    ? [['주소창 오른쪽 끝의 설치 아이콘(모니터 모양) 누르기', '', ''], ['‘설치’ 누르기', '', ''], ['아이콘이 안 보이면: 오른쪽 위 ⋮ → 전송, 저장, 공유 → ‘페이지를 앱으로 설치’', '', '']]
+    : ios
+      ? [['Safari 아래쪽 공유 버튼 누르기', 'share', '#2C6FD6'], ['‘홈 화면에 추가’ 고르기', 'addsq', '#4A5463'], ['오른쪽 위 ‘추가’ 누르기', '', '']]
+      : [['크롬 오른쪽 위 메뉴(⋮) 누르기', '', ''], ['‘앱 설치’ 또는 ‘홈 화면에 추가’ 고르기', 'addsq', '#4A5463'], ['‘설치’ 누르기', '', '']];
   openSheet({
-    title: '홈 화면에 설치',
+    title: IS_PC ? 'PC에 설치' : '홈 화면에 설치',
     body: `<div style="display:flex;align-items:center;gap:14px;padding:4px 0 16px">${ic('appicon', 64, 'flex:none')}
-        <div style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);line-height:1.6">${standalone ? '이미 홈 화면에 설치되어 있어요.' : '홈 화면에 설치하면 앱처럼 바로 열고, 새 메시지 알림도 받을 수 있어요.'}</div></div>
+        <div style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);line-height:1.6">${IS_PC ? (standalone ? '이미 이 컴퓨터에 설치되어 있어요.' : 'PC에 설치하면 바탕화면·작업 표시줄 아이콘으로 바로 열고, 대화방을 작은 창으로 띄워 쓸 수 있어요.') : standalone ? '이미 홈 화면에 설치되어 있어요.' : '홈 화면에 설치하면 앱처럼 바로 열고, 새 메시지 알림도 받을 수 있어요.'}</div></div>
       ${standalone ? '' : S.installEvt ? '' : `<div class="btn-col">${steps.map(([t, i, c], n) => `<div class="step"><span class="num">${n + 1}</span><span class="tx">${t}</span>${i ? ic(i, 22, `color:${c}`) : ''}</div>`).join('')}</div>`}
       <button class="btn" data-x="ok" style="margin-top:16px">${!standalone && S.installEvt ? '설치하기' : '확인했어요'}</button>`,
     onMount(sheet, close) {
@@ -4850,15 +4934,59 @@ async function newChat() {
   } catch (e) { showErr(e); }
 }
 
+// v1.47: 단체방 이름 바꾸기 (방장·관리자) — 저장하면 모든 참여자에게 바로 바뀌어 보임
+function showRenameRoom(R) {
+  if (!R || S.room !== R || !R.info) return;
+  const cur = R.info.title || '';
+  const def = roomName({ ...R.info, title: null }, roomOthers());
+  openSheet({
+    title: '채팅방 이름 바꾸기',
+    body: `<p class="sheet-desc" style="margin-top:0">바꾼 이름은 <b>모든 참여자</b>에게 바로 보여요. 방장만 바꿀 수 있어요.</p>
+      <div class="field" data-field="rtitle"><input class="input" id="rtInput" maxlength="30" value="${esc(cur)}" placeholder="${esc(def.slice(0, 40))}" autocomplete="off" spellcheck="false" aria-label="채팅방 이름">
+        <div class="field-err" id="err-rtitle"></div><div class="help"><span id="rtCount">${[...cur].length}</span>/30 · 비워 두고 저장하면 참여자 이름으로 보여요</div></div>
+      <div class="two" style="margin-top:18px"><button class="btn gray" data-close>취소</button><button class="btn" data-x="save" id="rtSave">저장</button></div>`,
+    onMount(sheet, close) {
+      const inp = $('#rtInput', sheet); const btn = $('#rtSave', sheet);
+      inp.addEventListener('input', () => { setFieldErr(sheet, 'rtitle', ''); $('#rtCount', sheet).textContent = String([...inp.value].length); });
+      const save = async () => {
+        if (btn.disabled) return;
+        const v = inp.value.replace(/\s+/g, ' ').trim();
+        if ([...v].length > 30) { setFieldErr(sheet, 'rtitle', '30자까지 쓸 수 있어요'); return; }
+        btn.disabled = true;
+        try {
+          const r = await api.renameRoom(R.id, v);
+          close();
+          onRoomTitle({ room_id: R.id, title: r.title });
+          toast(!r.changed ? '이름이 그대로예요' : r.title ? '채팅방 이름을 바꿨어요' : '채팅방 이름을 지웠어요. 참여자 이름으로 보여요');
+        } catch (ex) { btn.disabled = false; setFieldErr(sheet, 'rtitle', ex.message || '바꾸지 못했어요'); }
+      };
+      btn.onclick = save;
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+      if (!IS_PC) return;
+      setTimeout(() => { try { inp.focus(); inp.select(); } catch { /* 없음 */ } }, 60);
+    },
+  });
+}
+// 실시간: 단체방 이름이 바뀜 (내가 바꿨거나 방장이 바꿈)
+function onRoomTitle(p) {
+  if (!p || typeof p.room_id !== 'string') return;
+  const t = typeof p.title === 'string' && p.title ? p.title : null;
+  const r = S.rooms.find((x) => x.room_id === p.room_id);
+  if (r) { r.title = t; scheduleMain(); saveSnapSoon(); }
+  if (S.room && S.room.id === p.room_id && S.room.info) { S.room.info.title = t; renderRoomHeader(); }
+}
+
 function showRoomMenu() {
   if (!S.room || !S.room.info || S.room.info.is_notice) return;
   const R = S.room;
   const members = R.members.map((m) => (m.id === S.uid ? S.me : profileOf(m.id)) || { id: m.id, display_name: '(알 수 없음)' })
     .sort((a, b) => (a.id === S.uid ? -1 : b.id === S.uid ? 1 : a.id === R.info.created_by ? -1 : b.id === R.info.created_by ? 1 : 0));
   const canKick = R.info.is_group && (R.info.created_by === S.uid || S.me.is_admin);
+  const canRename = canKick && !!api.renameRoom && !dbOutdated();   // v1.47: 방장(또는 관리자)만 이름 바꾸기
   openSheet({
     title: roomName(R.info, roomOthers()),
     body: `<button class="menu-row invite bleed" data-x="invite" style="width:calc(100% + 40px)"><span class="circ">${ic('userplus', 22)}</span><span>대화상대 초대${R.info.is_group ? '' : '<span class="sub">새 단체방으로 만들어져요</span>'}</span></button>
+      ${canRename ? `<button class="menu-row invite bleed" data-x="rename" style="width:calc(100% + 40px)"><span class="circ">${ic('pencil', 20)}</span><span>채팅방 이름 바꾸기<span class="sub">${R.info.title ? `지금 이름: ${esc(R.info.title)}` : '지금은 참여자 이름으로 보여요'}</span></span></button>` : ''}
       <div class="card-line mute-line"><span class="label">${ic(isMuted(R.id) ? 'belloff' : 'bell', 20, 'flex:none;vertical-align:-4px;margin-right:8px')}이 채팅방 알림<span class="sub">끄면 새 메시지가 와도 알림이 울리지 않아요. 안 읽은 숫자는 그대로 보여요</span></span>
         <button class="switch ${isMuted(R.id) ? '' : 'on'}" data-x="mute" role="switch" aria-checked="${!isMuted(R.id)}" aria-label="이 채팅방 알림"></button></div>
       ${keepNoteText() ? `<div class="keep-info">${ic('clock', 18, 'flex:none')}<span><b>보관 기간 안내</b>${esc(keepNoteText())}</span></div>` : ''}
@@ -4892,6 +5020,7 @@ function showRoomMenu() {
             }
           }
         }
+        if (x.dataset.x === 'rename') { close(); setTimeout(() => showRenameRoom(R), 0); return; }
         if (x.dataset.x === 'kick') {
           const p = profileOf(x.dataset.id) || { display_name: '이 사람' };
           close();
@@ -5665,7 +5794,7 @@ async function renderHomeSec() {
 }
 
 // ---------- v1.20.2: 데이터베이스(schema.sql) 버전 확인 ----------
-const DB_VERSION_NEEDED = '1.31';   // 이 앱이 쓰는 데이터베이스 기능의 버전 (schema.sql 을 바꾸면 함께 올림)
+const DB_VERSION_NEEDED = '1.32';   // 이 앱이 쓰는 데이터베이스 기능의 버전 (schema.sql 을 바꾸면 함께 올림)
 const verNum = (v) => String(v || '0').split('.').reduce((a, x, i) => a + (Number(x) || 0) / (1000 ** i), 0);
 const dbOutdated = () => verNum(S.dbVersion) < verNum(DB_VERSION_NEEDED);
 function dbUpdateCard() {

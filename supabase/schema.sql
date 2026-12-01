@@ -1319,6 +1319,53 @@ begin
 end;
 $$;
 
+-- v1.47: 단체방 이름 바꾸기 (방장 또는 관리자) — 모든 참여자 화면에 바로 반영 + 대화방에 안내 한 줄
+--   빈칸으로 저장하면 이름을 지움 → 참여자 이름으로 보임. 금칙어는 rooms_mask_words 트리거가 가림
+create or replace function public.rename_room(p_room uuid, p_title text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_me    uuid := auth.uid();
+  v_room  rooms%rowtype;
+  v_title text := nullif(btrim(regexp_replace(coalesce(p_title, ''), '\s+', ' ', 'g')), '');
+  v_new   text;
+  v_mine  text;
+  m       record;
+begin
+  if v_me is null then raise exception '로그인이 필요해요'; end if;
+  if not public.is_room_member(p_room) then raise exception '이 방의 참여자가 아니에요'; end if;
+  select * into v_room from rooms where id = p_room;
+  if not found then raise exception '채팅방을 찾을 수 없어요'; end if;
+  if v_room.is_notice then raise exception '공지사항 방의 이름은 바꿀 수 없어요'; end if;
+  if not v_room.is_group then raise exception '1:1 대화방의 이름은 바꿀 수 없어요'; end if;
+  if v_room.created_by is distinct from v_me and not public.is_admin() then
+    raise exception '방장만 채팅방 이름을 바꿀 수 있어요';
+  end if;
+  if v_title is not null and char_length(v_title) > 30 then raise exception '채팅방 이름은 30자까지 쓸 수 있어요'; end if;
+  if v_title is not distinct from v_room.title then
+    return jsonb_build_object('ok', true, 'title', v_room.title, 'changed', false);
+  end if;
+
+  update rooms set title = v_title where id = p_room returning title into v_new;
+
+  select display_name into v_mine from profiles where id = v_me;
+  insert into messages (room_id, sender_id, kind, content)
+  values (p_room, null, 'system', left(case when v_new is null
+      then coalesce(v_mine, '방장') || '님이 채팅방 이름을 지웠어요. 참여자 이름으로 보여요.'
+      else coalesce(v_mine, '방장') || '님이 채팅방 이름을 ''' || v_new || '''(으)로 바꿨어요.' end, 2000));
+
+  -- 참여자들의 앱에 바로 알림 (목록·대화방 제목을 바꿈)
+  if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is not null then
+    for m in select user_id from room_members where room_id = p_room loop
+      begin
+        perform realtime.send(jsonb_build_object('room_id', p_room, 'title', v_new), 'room_title', 'user:' || m.user_id::text, true);
+      exception when others then null;
+      end;
+    end loop;
+  end if;
+  return jsonb_build_object('ok', true, 'title', v_new, 'changed', true);
+end;
+$$;
+
 -- 읽음 처리 (방에 들어와 있을 때 호출)
 --   이미 다 읽었으면 아무것도 쓰지 않음 (불필요한 쓰기·실시간 전송 방지)
 create or replace function public.mark_read(p_room uuid)
@@ -3670,7 +3717,7 @@ returns jsonb language sql stable security definer set search_path = public, pri
                             'media_keep_from', (select media_keep_from from private.app_settings where id = 1),
                             'msg_keep_days', public.msg_keep_days(),
                             'msg_keep_from', (select msg_keep_from from private.app_settings where id = 1),
-                            'db_version', '1.31');   -- v1.20: 앱이 '데이터베이스 업데이트 필요' 를 알아챌 수 있게 (schema.sql 을 고칠 때 함께 올림)
+                            'db_version', '1.32');   -- v1.20: 앱이 '데이터베이스 업데이트 필요' 를 알아챌 수 있게 (schema.sql 을 고칠 때 함께 올림)
 $$;
 
 -- 회원 앱: 내 방에서 보관 기간이 지난 사진·파일을 몇 개씩 받아 저장 공간에서 지움
@@ -3924,7 +3971,7 @@ declare
     'mark_read(uuid)', 'touch_last_seen()',
     'get_my_phone()', 'set_my_phone(text, boolean)', 'set_phone_findable(boolean)', 'claim_phone(text)',
     'match_contacts(text[], text[])', 'match_contacts_detail(text[], text[])', 'my_suggestions()', 'dismiss_suggestion(uuid)', 'admin_clear_phone(uuid)',
-    'my_friend_requests()', 'dismiss_request(uuid)', 'kick_from_room(uuid, uuid)', 'delete_message(bigint)', 'react_message(bigint, text)',
+    'my_friend_requests()', 'dismiss_request(uuid)', 'kick_from_room(uuid, uuid)', 'rename_room(uuid, text)', 'delete_message(bigint)', 'react_message(bigint, text)',
     'my_invite_code()', 'reset_invite_code()', 'invite_preview(text)', 'accept_invite(text)', 'set_room_muted(uuid, boolean)',
     'admin_list_users(text)', 'admin_set_status(uuid, text)', 'admin_set_admin(uuid, boolean)',
     'admin_reset_password(uuid)', 'admin_delete_user(uuid, boolean)', 'admin_user_media(uuid)', 'admin_get_settings()',
