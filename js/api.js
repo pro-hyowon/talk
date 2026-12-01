@@ -16,7 +16,7 @@ function friendly(error) {
     [/captcha/i, '로봇이 아닌지 확인하지 못했어요. 잠시 후 다시 시도해 주세요'],   // v1.28
     [/너무 빨리 보내고/, '메시지를 너무 빨리 보내고 있어요. 잠시 후 다시 보내 주세요'],
     [/banned/i, '이용이 정지된 계정이에요. 관리자에게 문의해 주세요'],
-    [/Could not find the function public\.(admin_|touch_last_seen|get_my_phone|set_my_phone|set_phone_findable|claim_phone|edit_message|my_suspension|match_contacts|my_suggestions|dismiss_suggestion|my_friend_requests|dismiss_request|kick_from_room|delete_message|react_message|admin_orphan_media|admin_connect_friends|admin_user_friends|admin_remove_friends|my_invite_code|reset_invite_code|invite_preview|accept_invite|set_room_muted|admin_save_ad|admin_delete_ad|admin_move_ad|block_user|unblock_user|my_blocks|report_content|agree_terms|my_media_files|delete_my_account|refresh_my_status|create_inquiry|my_inquiries|inquiry_thread|reply_inquiry|close_inquiry|app_info|expired_media|admin_expired_media|admin_usage|admin_set_usage_settings|admin_purge_messages|admin_add_sticker|admin_set_sticker|admin_delete_sticker|admin_move_sticker|admin_log_action|send_test_push|test_push_result|admin_push_info|save_app_push_token|set_push_prefs|save_push_device|save_app_device|admin_edit_notice|admin_delete_notice|create_recovery_code|my_security|clear_temp_password|reset_password_with_code|request_password_help|admin_pw_requests|admin_resolve_pw_request|pw_request_status|reset_password_with_ticket|note_device|cancel_pw_request|rename_room)/i, '데이터베이스 업데이트가 필요해요 (schema.sql 다시 실행)'],
+    [/Could not find the function public\.(admin_|touch_last_seen|get_my_phone|set_my_phone|set_phone_findable|claim_phone|edit_message|my_suspension|match_contacts|my_suggestions|dismiss_suggestion|my_friend_requests|dismiss_request|kick_from_room|delete_message|react_message|admin_orphan_media|admin_connect_friends|admin_user_friends|admin_remove_friends|my_invite_code|reset_invite_code|invite_preview|accept_invite|set_room_muted|admin_save_ad|admin_delete_ad|admin_move_ad|block_user|unblock_user|my_blocks|report_content|agree_terms|my_media_files|delete_my_account|refresh_my_status|create_inquiry|my_inquiries|inquiry_thread|reply_inquiry|close_inquiry|app_info|expired_media|admin_expired_media|admin_usage|admin_set_usage_settings|admin_purge_messages|admin_add_sticker|admin_set_sticker|admin_delete_sticker|admin_move_sticker|admin_log_action|send_test_push|test_push_result|admin_push_info|save_app_push_token|set_push_prefs|save_push_device|save_app_device|admin_edit_notice|admin_delete_notice|create_recovery_code|my_security|clear_temp_password|reset_password_with_code|request_password_help|admin_pw_requests|admin_resolve_pw_request|pw_request_status|reset_password_with_ticket|note_device|cancel_pw_request|rename_room|note_login|my_login_alerts|ack_login_alerts|logout_other_devices)/i, '데이터베이스 업데이트가 필요해요 (schema.sql 다시 실행)'],
     [/messages_kind_check|messages_sticker_check|messages_file_check|Bucket not found|'reply_to' column|relation "public\.ads"|table 'public\.ads'|public\.ads|custom_stickers/i, '데이터베이스 업데이트가 필요해요 (schema.sql 다시 실행)'],
     [/already registered|already exists/i, '이미 사용 중인 아이디예요'],
     [/Database error saving new user/i, '가입할 수 없는 아이디예요. 영문 소문자·숫자·밑줄(_) 3~20자로 입력해 주세요'],
@@ -88,7 +88,8 @@ export function createApi() {
       uid = data.session.user.id;
       return uid;
     },
-    async signOut() { await sb.auth.signOut(); uid = null; },
+    // v1.48: 이 기기만 로그아웃 (예전에는 모든 기기의 로그인이 함께 끊겼음 — PC에서 로그아웃하면 휴대폰도 풀림)
+    async signOut() { await sb.auth.signOut({ scope: 'local' }); uid = null; },
     // v1.41: 비밀번호를 잊었을 때 (로그인 전에도 됨)
     async resetWithCode(username, code, password) {
       const r = must(await sb.rpc('reset_password_with_code', { p_username: username, p_code: code, p_password: password }));
@@ -110,6 +111,15 @@ export function createApi() {
       return r;   // { code, username }
     },
     async noteDevice(dev) { must(await sb.rpc('note_device', { p_dev: dev })); },
+    // v1.48: 새 PC 로그인 알림
+    async noteLogin(dev, label, kind) { return must(await sb.rpc('note_login', { p_dev: dev, p_label: label || '', p_kind: kind || '' })); },
+    async myLoginAlerts(dev) { return must(await sb.rpc('my_login_alerts', { p_dev: dev })) || []; },
+    async ackLoginAlerts() { must(await sb.rpc('ack_login_alerts')); },
+    async logoutOtherDevices(dev, keepEndpoint) {
+      const r = must(await sb.rpc('logout_other_devices', { p_dev: dev, p_keep_endpoint: keepEndpoint || '' }));
+      try { await sb.auth.signOut({ scope: 'others' }); } catch (e) { console.warn('signOut others', e); }   // 다른 기기의 로그인 정보도 무효로
+      return r;
+    },
     async createRecoveryCode(password) {   // 지금 비밀번호를 확인한 뒤 만들어 줌
       const r = must(await sb.rpc('create_recovery_code', { p_password: password }));
       if (!r || !r.ok) throw new Error((r && r.error) || '복구 코드를 만들지 못했어요');
@@ -497,7 +507,7 @@ export function createApi() {
     // 기본: 내 전용 비공개 채널(user:<내 ID>)로 내가 속한 방의 새 메시지만 받음 (Broadcast).
     //   → 접속자가 많아도 메시지 1건당 그 방 참여자에게만 전달돼 빠름.
     // 데이터베이스가 아직 v1.6 이 아니면(채널 권한 없음) 예전 방식(Postgres Changes)으로 자동 전환.
-    subscribe({ onMessage, onMemberUpdate, onStatus, onFriend, onKicked, onDeleted, onReaction, onConnected, onReport, onInquiry, onInquiryAdmin, onUnfriended, onEdited, onRoomTitle }) {
+    subscribe({ onMessage, onMemberUpdate, onStatus, onFriend, onKicked, onDeleted, onReaction, onConnected, onReport, onInquiry, onInquiryAdmin, onUnfriended, onEdited, onRoomTitle, onForceLogout }) {
       let closed = false; let ch = null; let joined = false;
       const legacy = () => {
         rtMode = 'legacy';
@@ -525,6 +535,7 @@ export function createApi() {
           .on('broadcast', { event: 'unfriended' }, ({ payload }) => payload && onUnfriended && onUnfriended(payload))   // v1.20: 관리자가 친구 관계를 끊음
           .on('broadcast', { event: 'edited' }, ({ payload }) => payload && onEdited && onEdited(payload))   // v1.29: 상대가 글을 수정함
           .on('broadcast', { event: 'room_title' }, ({ payload }) => payload && onRoomTitle && onRoomTitle(payload))   // v1.47: 단체방 이름이 바뀜
+          .on('broadcast', { event: 'force_logout' }, ({ payload }) => payload && onForceLogout && onForceLogout(payload))   // v1.48: 다른 기기에서 '모두 로그아웃'
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') joined = true;
             // v1.27: 연결 오류가 나도 예전 방식으로 바꾸지 않음 (라이브러리가 알아서 다시 연결 — 서버 부담·데이터 절약)

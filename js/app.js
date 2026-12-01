@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.47';
+const VERSION = '1.48';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -1236,6 +1236,7 @@ function renderAuth(mode = 'login') {
       const id = signup
         ? await api.signUp({ username, password: f.password, displayName: f.displayName, captchaToken })
         : await api.signIn({ username, password: f.password, captchaToken });
+      S.freshLogin = !signup;   // v1.48: 방금 비밀번호로 로그인함 → 새 PC면 휴대폰에 알림
       if (!signup) { const pw = f.password; S.loginPw = pw; setTimeout(() => { if (S.loginPw === pw) S.loginPw = ''; }, 10 * 60e3); }   // v1.41: 임시 비밀번호 바꾸기 창에만 (저장 안 함)
       let phoneErr = null;
       if (phone && api.setMyPhone) {
@@ -1411,7 +1412,13 @@ async function enterRest(id, snapMode = false) {
   else if (IN_APP) pushP.finally(() => maybeAskNotif()); else maybeAskNotif();   // v1.35: 앱은 권한 상태를 먼저 확인한 뒤
   if (!WIN_ROOM) setTimeout(sweepExpired, 8000);   // v1.19: 화면이 다 뜬 뒤 천천히
   loadSecurity();   // v1.41: 임시 비밀번호로 들어왔는지, 복구 코드가 있는지
-  if (api.noteDevice && !dbOutdated()) api.noteDevice(devId()).catch(() => {});   // v1.42: 비밀번호 찾기 요청이 '전에 쓰던 기기'에서 왔는지 알 수 있게
+  // v1.42: 비밀번호 찾기 요청이 '전에 쓰던 기기'에서 왔는지 알 수 있게 · v1.48: 방금 로그인했으면 새 PC인지 확인해 다른 기기에 알림
+  if (api.noteDevice && !dbOutdated()) {
+    if (S.freshLogin && api.noteLogin) api.noteLogin(devId(), loginLabel(), IS_PC ? 'pc' : IN_APP ? 'app' : 'phone').catch(() => {});
+    else api.noteDevice(devId()).catch(() => {});
+  }
+  S.freshLogin = false;
+  if (!WIN_ROOM) setTimeout(() => checkLoginAlerts(true), 2500);   // v1.48: 다른 기기(새 PC)에서 로그인한 것을 알려 줌
   { const tk = getTicket(); if (tk && S.me && tk.u === S.me.username) cancelTicket(); }   // 비밀번호가 생각나서 로그인함 → 요청도 취소
   if (S.me && S.me.is_admin) setTimeout(() => notePwReqs(true), 2500);   // v1.42: 관리자 — 알림을 눌러 들어왔으면 바로 알 수 있게
 }
@@ -1851,6 +1858,71 @@ function unlockAll() {
   lsSet(UNLOCK_KEY, String(Date.now()));
   unlockHere();
 }
+// ---------------------------------------------------------------------
+// v1.48: 새 PC 로그인 알림 — 다른 기기에서 확인 ('네, 저예요' / '아니에요 → 다른 기기 모두 로그아웃')
+// ---------------------------------------------------------------------
+function loginLabel() {
+  const ua = navigator.userAgent || '';
+  const os = /Windows/i.test(ua) ? '윈도우' : /CrOS/.test(ua) ? '크롬북' : /Macintosh|Mac OS X/.test(ua) ? '맥' : /Linux/i.test(ua) ? '리눅스' : IN_APP ? '끼리톡 앱' : '';
+  const br = browserName(ua).replace(/\s*\d+$/, '');
+  return [os, br === '알 수 없음' ? '' : br].filter(Boolean).join(' · ');
+}
+let loginAlertAt = 0; let loginAlertBusy = false;
+async function checkLoginAlerts(force = false) {
+  if (!S.entered || WIN_ROOM || S.locked || loginAlertBusy || !api.myLoginAlerts || dbOutdated() || $('#loginAlert')) return;
+  if (!force && Date.now() - loginAlertAt < 20000) return;
+  loginAlertAt = Date.now(); loginAlertBusy = true;
+  let list = [];
+  try { list = await api.myLoginAlerts(devId()); } catch (e) { console.warn('login alerts', e); } finally { loginAlertBusy = false; }
+  if (!Array.isArray(list) || !list.length || !S.entered || S.locked || $('#loginAlert')) return;
+  showLoginAlert(list);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => checkLoginAlerts(), 800); });
+function showLoginAlert(list) {
+  const a = list[0];
+  let when = '';
+  try { when = new Date(a.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' }); } catch { when = ''; }
+  const more = list.length > 1 ? ` (최근 7일 동안 ${list.length}번)` : '';
+  openSheet({
+    title: '새 PC 로그인', bare: true,
+    body: `<div id="loginAlert"><div class="confirm notif-ask"><span class="notif-ask-ic">${ic('shield', 30)}</span><h3>새 PC에서 로그인했어요</h3>
+        <p>${esc(when)}${when ? '에 ' : ''}<b>새 PC${a.label ? `(${esc(a.label)})` : ''}</b>에서 ${esc(APP)}에 로그인했어요${esc(more)}.<br>본인이 맞나요?</p></div>
+        <div class="two" id="laMain"><button class="btn gray" data-la="no">아니에요</button><button class="btn" data-la="yes">네, 저예요</button></div>
+        <div id="laAsk" hidden><p class="sheet-desc" style="margin:4px 0 0">이 ${esc(DEV_WORD)}만 로그인된 채로 남고, <b>다른 PC·휴대폰은 모두 로그아웃</b>돼요. 그 기기로 가던 알림도 멈춰요.<br>비밀번호가 새어 나갔을 수 있으니 <b>비밀번호도 바꿔 주세요.</b></p>
+          <div class="two"><button class="btn gray" data-la="back">취소</button><button class="btn danger" data-la="out">모두 로그아웃</button></div></div></div>`,
+    onMount(sheet, close) {
+      sheet.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-la]'); if (!b) return;
+        const act = b.dataset.la;
+        if (act === 'yes') { close(); try { await api.ackLoginAlerts(); } catch (ex) { console.warn(ex); } toast('확인했어요'); return; }
+        if (act === 'no') { $('#laMain', sheet).hidden = true; $('#laAsk', sheet).hidden = false; return; }
+        if (act === 'back') { $('#laAsk', sheet).hidden = true; $('#laMain', sheet).hidden = false; return; }
+        if (act === 'out') {
+          b.disabled = true;
+          try {
+            await api.logoutOtherDevices(devId(), pushEndpoint());
+            close();
+            toast('다른 기기를 모두 로그아웃했어요. 비밀번호도 바꿔 주세요', { ms: 4500 });
+            setTimeout(() => { if (S.entered && !$('.sheet-back')) showChangePassword(); }, 600);
+          } catch (ex) { b.disabled = false; showErr(ex); }
+        }
+      });
+    },
+  });
+}
+// 실시간: 다른 기기에서 '모두 로그아웃'을 함 → 그 기기(창 포함)가 아니면 여기서 로그아웃
+async function sha256Hex(s) {
+  try { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join(''); } catch { return null; }
+}
+async function onForceLogout(p) {
+  if (!S.entered || !p) return;
+  const mine = devId();
+  if (mine && p.keep && (await sha256Hex(mine)) === p.keep) return;   // 요청한 바로 그 기기
+  if (!S.entered) return;
+  try { await api.signOut(); } catch { /* 무시 */ }
+  leaveApp();
+  toast('다른 기기에서 “모두 로그아웃”을 해서 로그아웃됐어요', { error: true, ms: 6000 });
+}
 function unlockHere() {
   if (!S.locked) return;
   S.locked = false; S.lockNew = 0;
@@ -1860,6 +1932,7 @@ function unlockHere() {
   markActivityNow();
   refreshTitle();
   if (S.room && !document.hidden) markReadSoon();
+  setTimeout(() => checkLoginAlerts(true), 600);   // v1.48
 }
 // 잠금 화면에서 로그아웃 (비밀번호를 잊음 · 여러 번 틀림)
 async function lockLogout() {
@@ -2119,7 +2192,7 @@ function askTerms() {
   });
 }
 
-const rtHandlers = () => ({ onMessage, onMemberUpdate, onStatus, onFriend, onKicked, onDeleted, onReaction, onConnected, onReport, onInquiry, onInquiryAdmin, onUnfriended, onEdited, onRoomTitle });
+const rtHandlers = () => ({ onMessage, onMemberUpdate, onStatus, onFriend, onKicked, onDeleted, onReaction, onConnected, onReport, onInquiry, onInquiryAdmin, onUnfriended, onEdited, onRoomTitle, onForceLogout });
 // v1.27: 앱을 1분 넘게 안 보고 있고 알림(푸시)이 켜져 있으면 실시간 연결을 잠시 끊음
 //   → 휴대폰 데이터·배터리와 서버 동시 연결 수 절약 (그동안 새 메시지는 휴대폰 알림으로 옴). 다시 보면 바로 연결하고 놓친 것을 받아 옴
 let rtPauseT = null;
@@ -5794,7 +5867,7 @@ async function renderHomeSec() {
 }
 
 // ---------- v1.20.2: 데이터베이스(schema.sql) 버전 확인 ----------
-const DB_VERSION_NEEDED = '1.32';   // 이 앱이 쓰는 데이터베이스 기능의 버전 (schema.sql 을 바꾸면 함께 올림)
+const DB_VERSION_NEEDED = '1.33';   // 이 앱이 쓰는 데이터베이스 기능의 버전 (schema.sql 을 바꾸면 함께 올림)
 const verNum = (v) => String(v || '0').split('.').reduce((a, x, i) => a + (Number(x) || 0) / (1000 ** i), 0);
 const dbOutdated = () => verNum(S.dbVersion) < verNum(DB_VERSION_NEEDED);
 function dbUpdateCard() {
