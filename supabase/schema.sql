@@ -1744,7 +1744,7 @@ begin
 end;
 $$;
 
--- v1.48: 새 PC 로그인 알림 — 처음 쓰는 PC에서 로그인하면 다른 기기(휴대폰)에 알림 + '내가 아니에요 → 다른 기기 모두 로그아웃'
+-- v1.48: PC 로그인 알림 (v1.49: 같은 PC라도 로그인할 때마다) — 다른 기기(휴대폰)에 알림 + '내가 아니에요 → 다른 기기 모두 로그아웃'
 create table if not exists private.login_alerts (
   id         bigserial primary key,
   user_id    uuid not null references public.profiles(id) on delete cascade,
@@ -1756,35 +1756,44 @@ create table if not exists private.login_alerts (
 create index if not exists login_alerts_user_idx on private.login_alerts (user_id, created_at desc);
 revoke all on private.login_alerts from public, anon, authenticated;
 
--- 로그인 직후 한 번 (앱을 껐다 켤 때는 note_device 만): 처음 보는 PC면 알림을 남기고 다른 기기로 알림 보냄
-create or replace function public.note_login(p_dev text, p_label text, p_kind text)
+alter table private.login_alerts add column if not exists kind text not null default 'login';   -- v1.49: login(로그인) · unlock(잠금 풀기)
+alter table private.login_alerts add column if not exists is_new boolean not null default false;  -- v1.49: 처음 쓰는 PC였는지
+
+-- v1.49: PC에서 비밀번호로 로그인할 때마다(같은 PC라도) 다른 기기(휴대폰 등)에 알림. 회원이 고르면 PC 잠금을 풀 때도 (p_kind = 'pc-unlock')
+--   앱을 껐다 켜기만 하는 것은 로그인이 아니라서 알림 없음. p_skip = 이 PC 자신의 알림 주소(자기에게는 보내지 않음)
+drop function if exists public.note_login(text, text, text);
+create or replace function public.note_login(p_dev text, p_label text, p_kind text, p_skip text default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, extensions as $$
 declare
   v_me     uuid := auth.uid();
   v_h      text;
   v_label  text := left(nullif(btrim(regexp_replace(coalesce(p_label, ''), '[^0-9A-Za-z가-힣 ·._()-]', '', 'g')), ''), 40);
+  v_unlock boolean := p_kind = 'pc-unlock';
   v_known  boolean;
   v_other  boolean;
   v_url    text;
   v_secret text;
   v_subs   jsonb;
+  v_title  text;
   v_body   text;
+  v_where  text;
 begin
   if v_me is null or p_dev is null or char_length(p_dev) not between 16 and 80 then return jsonb_build_object('ok', false); end if;
   v_h := encode(extensions.digest(p_dev, 'sha256'), 'hex');
   v_known := exists (select 1 from private.known_devices k where k.user_id = v_me and k.dev_hash = v_h and k.last_at > now() - interval '90 days');
   v_other := exists (select 1 from private.known_devices k where k.user_id = v_me and k.dev_hash <> v_h);
   perform public.note_device(p_dev);
-  if p_kind is distinct from 'pc' or v_known then return jsonb_build_object('ok', true, 'alerted', false); end if;
-  -- 이 계정을 처음 쓰는 기기(가입 직후 등)면 알릴 다른 기기가 없음
-  if not v_other and not exists (select 1 from push_subscriptions s where s.user_id = v_me) then
+  if p_kind is null or p_kind not in ('pc', 'pc-unlock') then return jsonb_build_object('ok', true, 'alerted', false); end if;
+  -- 알릴 다른 기기가 없음 (가입 직후 등)
+  if not v_other and not exists (select 1 from push_subscriptions s where s.user_id = v_me and s.endpoint is distinct from nullif(p_skip, '')) then
     return jsonb_build_object('ok', true, 'alerted', false);
   end if;
-  -- 알림이 너무 많이 가지 않게 (1시간에 5번까지)
-  if (select count(*) from private.login_alerts where user_id = v_me and created_at > now() - interval '1 hour') >= 5 then
+  -- 알림이 너무 많이 가지 않게 (1시간에 10번까지)
+  if (select count(*) from private.login_alerts where user_id = v_me and created_at > now() - interval '1 hour') >= 10 then
     return jsonb_build_object('ok', true, 'alerted', false);
   end if;
-  insert into private.login_alerts (user_id, dev_hash, label) values (v_me, v_h, v_label);
+  insert into private.login_alerts (user_id, dev_hash, label, kind, is_new)
+  values (v_me, v_h, v_label, case when v_unlock then 'unlock' else 'login' end, not v_known and not v_unlock);
   delete from private.login_alerts where user_id = v_me and (created_at < now() - interval '30 days' or id in (
     select id from private.login_alerts where user_id = v_me order by created_at desc offset 20));
 
@@ -1793,14 +1802,17 @@ begin
   execute 'select function_url, secret from private.push_config where id = 1' into v_url, v_secret;
   if v_url is null or v_url like '%YOUR_PROJECT_REF%' then return jsonb_build_object('ok', true, 'alerted', true); end if;
   execute 'select jsonb_agg(jsonb_build_object(''endpoint'', s.endpoint, ''p256dh'', s.p256dh, ''auth'', s.auth, ''preview'', to_jsonb(s)->>''preview'', ''popup'', to_jsonb(s)->''popup''))
-             from push_subscriptions s where s.user_id = $1' into v_subs using v_me;
+             from push_subscriptions s where s.user_id = $1 and s.endpoint is distinct from $2' into v_subs using v_me, nullif(p_skip, '');
   if v_subs is null then return jsonb_build_object('ok', true, 'alerted', true); end if;
-  v_body := '새 PC' || coalesce('(' || v_label || ')', '') || '에서 끼리톡에 로그인했어요. 본인이 아니면 눌러서 다른 기기를 로그아웃하세요.';
+  v_where := case when not v_known and not v_unlock then '처음 로그인한 PC' else 'PC' end || coalesce('(' || v_label || ')', '');
+  v_title := case when v_unlock then 'PC에서 잠금을 풀었어요' else 'PC에서 로그인했어요' end;
+  v_body := v_where || case when v_unlock then '에서 끼리톡 잠금을 풀었어요.' else '에서 끼리톡에 로그인했어요.' end
+            || ' 본인이 아니면 눌러서 다른 기기를 로그아웃하세요.';
   begin
     perform net.http_post(
       url := v_url,
-      body := jsonb_build_object('subs', v_subs, 'title', 'PC에서 로그인했어요', 'body', v_body,
-                'name_body', v_body, 'none_title', '끼리톡', 'none_body', '새 기기에서 로그인했어요. 눌러서 확인해 주세요.'),
+      body := jsonb_build_object('subs', v_subs, 'title', v_title, 'body', v_body,
+                'name_body', v_body, 'none_title', '끼리톡', 'none_body', 'PC에서 끼리톡을 열었어요. 눌러서 확인해 주세요.'),
       headers := jsonb_build_object('Content-Type', 'application/json', 'x-push-secret', v_secret),
       timeout_milliseconds := 8000);
   exception when others then raise warning 'note_login 알림 실패: %', sqlerrm;
@@ -1812,7 +1824,7 @@ $$;
 -- 확인하지 않은 로그인 알림 (최근 7일, 그 기기 자신의 알림은 빼고)
 create or replace function public.my_login_alerts(p_dev text)
 returns jsonb language sql stable security definer set search_path = public, extensions as $$
-  select coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'at', a.created_at, 'label', a.label) order by a.created_at desc), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'at', a.created_at, 'label', a.label, 'kind', a.kind, 'is_new', a.is_new) order by a.created_at desc), '[]'::jsonb)
     from private.login_alerts a
    where a.user_id = auth.uid() and a.seen_at is null and a.created_at > now() - interval '7 days'
      and a.dev_hash is distinct from case when p_dev is null then null else encode(extensions.digest(p_dev, 'sha256'), 'hex') end;
@@ -3826,7 +3838,7 @@ returns jsonb language sql stable security definer set search_path = public, pri
                             'media_keep_from', (select media_keep_from from private.app_settings where id = 1),
                             'msg_keep_days', public.msg_keep_days(),
                             'msg_keep_from', (select msg_keep_from from private.app_settings where id = 1),
-                            'db_version', '1.33');   -- v1.20: 앱이 '데이터베이스 업데이트 필요' 를 알아챌 수 있게 (schema.sql 을 고칠 때 함께 올림)
+                            'db_version', '1.34');   -- v1.20: 앱이 '데이터베이스 업데이트 필요' 를 알아챌 수 있게 (schema.sql 을 고칠 때 함께 올림)
 $$;
 
 -- 회원 앱: 내 방에서 보관 기간이 지난 사진·파일을 몇 개씩 받아 저장 공간에서 지움
@@ -4099,7 +4111,7 @@ declare
     'my_suspension()', 'edit_message(bigint, text)', 'admin_add_sticker(text, text)', 'admin_set_sticker(bigint, boolean, text)', 'admin_delete_sticker(bigint)', 'admin_move_sticker(bigint, integer)',
     'send_test_push(uuid)', 'test_push_result(bigint)', 'admin_push_info(uuid)',
     'create_recovery_code(text)', 'my_security()', 'clear_temp_password()', 'admin_pw_requests()', 'admin_resolve_pw_request(bigint, text, text)', 'note_device(text)',
-    'note_login(text, text, text)', 'my_login_alerts(text)', 'ack_login_alerts()', 'logout_other_devices(text, text)'];
+    'note_login(text, text, text, text)', 'my_login_alerts(text)', 'ack_login_alerts()', 'logout_other_devices(text, text)'];
   helper_fns text[] := array[
     'is_active()', 'is_active_user(uuid)', 'is_admin()', 'is_room_member(uuid)', 'is_room_member_text(text)',
     'shares_room_with(uuid)', 'is_notice_room(uuid)', 'admin_guard()',

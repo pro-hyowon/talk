@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.48';
+const VERSION = '1.49';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -1414,7 +1414,11 @@ async function enterRest(id, snapMode = false) {
   loadSecurity();   // v1.41: 임시 비밀번호로 들어왔는지, 복구 코드가 있는지
   // v1.42: 비밀번호 찾기 요청이 '전에 쓰던 기기'에서 왔는지 알 수 있게 · v1.48: 방금 로그인했으면 새 PC인지 확인해 다른 기기에 알림
   if (api.noteDevice && !dbOutdated()) {
-    if (S.freshLogin && api.noteLogin) api.noteLogin(devId(), loginLabel(), IS_PC ? 'pc' : IN_APP ? 'app' : 'phone').catch(() => {});
+    if (S.freshLogin && api.noteLogin) {   // v1.49: PC는 로그인할 때마다 다른 기기에 알림 (이 PC 자신에게는 안 보내게 알림 등록이 끝난 뒤)
+      const kind = IS_PC ? 'pc' : IN_APP ? 'app' : 'phone';
+      Promise.race([pushP, new Promise((r) => setTimeout(r, 6000))]).catch(() => {})
+        .then(() => { if (S.entered && S.uid === id) return api.noteLogin(devId(), loginLabel(), kind, pushEndpoint()); }).catch(() => {});
+    }
     else api.noteDevice(devId()).catch(() => {});
   }
   S.freshLogin = false;
@@ -1841,7 +1845,11 @@ async function tryUnlock() {
   if (!S.locked) return;   // 그사이 다른 창에서 풀었거나 로그아웃됨
   const b = $('#lockBtn'); if (b) { b.disabled = false; b.textContent = '잠금 풀기'; }
   if (err) { setLockErr(err.message || '확인하지 못했어요. 잠시 뒤 다시 시도해 주세요'); return; }
-  if (ok) { lsSet(LOCK_FAIL_KEY, null); unlockAll(); return; }
+  if (ok) {
+    lsSet(LOCK_FAIL_KEY, null); unlockAll();
+    if (IS_PC && unlockAlertOn() && api.noteLogin && !dbOutdated()) api.noteLogin(devId(), loginLabel(), 'pc-unlock', pushEndpoint()).catch(() => {});   // v1.49: 회원이 고르면 잠금 풀 때도 휴대폰에 알림
+    return;
+  }
   const n = (Number(lsGet(LOCK_FAIL_KEY)) || 0) + 1;
   lsSet(LOCK_FAIL_KEY, String(n));
   const i2 = $('#lockPw'); if (i2) i2.value = '';
@@ -1882,11 +1890,13 @@ function showLoginAlert(list) {
   const a = list[0];
   let when = '';
   try { when = new Date(a.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' }); } catch { when = ''; }
-  const more = list.length > 1 ? ` (최근 7일 동안 ${list.length}번)` : '';
+  const more = list.length > 1 ? ` (확인하지 않은 알림 ${list.length}개)` : '';
+  const unlock = a.kind === 'unlock';   // v1.49: 로그인할 때마다 · 잠금 풀기(선택)
+  const where = `${a.is_new ? '처음 로그인한 PC' : 'PC'}${a.label ? `(${a.label})` : ''}`;
   openSheet({
-    title: '새 PC 로그인', bare: true,
-    body: `<div id="loginAlert"><div class="confirm notif-ask"><span class="notif-ask-ic">${ic('shield', 30)}</span><h3>새 PC에서 로그인했어요</h3>
-        <p>${esc(when)}${when ? '에 ' : ''}<b>새 PC${a.label ? `(${esc(a.label)})` : ''}</b>에서 ${esc(APP)}에 로그인했어요${esc(more)}.<br>본인이 맞나요?</p></div>
+    title: 'PC 로그인 알림', bare: true,
+    body: `<div id="loginAlert"><div class="confirm notif-ask"><span class="notif-ask-ic">${ic('shield', 30)}</span><h3>${unlock ? 'PC에서 잠금을 풀었어요' : 'PC에서 로그인했어요'}</h3>
+        <p>${esc(when)}${when ? '에 ' : ''}<b>${esc(where)}</b>에서 ${esc(APP)}${unlock ? ' 잠금을 풀었어요' : '에 로그인했어요'}${esc(more)}.<br>본인이 맞나요?</p></div>
         <div class="two" id="laMain"><button class="btn gray" data-la="no">아니에요</button><button class="btn" data-la="yes">네, 저예요</button></div>
         <div id="laAsk" hidden><p class="sheet-desc" style="margin:4px 0 0">이 ${esc(DEV_WORD)}만 로그인된 채로 남고, <b>다른 PC·휴대폰은 모두 로그아웃</b>돼요. 그 기기로 가던 알림도 멈춰요.<br>비밀번호가 새어 나갔을 수 있으니 <b>비밀번호도 바꿔 주세요.</b></p>
           <div class="two"><button class="btn gray" data-la="back">취소</button><button class="btn danger" data-la="out">모두 로그아웃</button></div></div></div>`,
@@ -1950,6 +1960,9 @@ function clearLockState() {
   lockAct = lockActSaved = 0;
   lsSet(LOCKED_KEY, null); lsSet(LOCK_ACT_KEY, null); lsSet(LOCK_FAIL_KEY, null);
 }
+// v1.49: 잠금을 풀 때도 다른 기기(휴대폰)에 알림 — 회원이 고름 (이 PC에만 저장, 기본은 끔)
+const UNLOCK_ALERT_KEY = 'kkiri-unlock-alert';
+const unlockAlertOn = () => lsGet(UNLOCK_ALERT_KEY) === '1';
 function showLockSettings() {
   const cur = lockMins();
   const row = ([n, label]) => `<button class="snd-row ${cur === n ? 'on' : ''}" data-lockm="${n}" role="radio" aria-checked="${cur === n}"><span>${esc(n ? `${label} 동안 쓰지 않으면` : label)}${n === lockDefault() ? ' <small style="color:var(--ink3)">기본</small>' : ''}</span><span class="ck">${ic('check', 16)}</span></button>`;
@@ -1958,10 +1971,19 @@ function showLockSettings() {
     body: `<p class="sheet-desc" style="margin-top:0">정해 둔 시간 동안 ${esc(APP)}을 쓰지 않으면 화면을 잠가요. 다시 열 때는 <b>로그인 비밀번호</b>를 입력해요. 회사처럼 여럿이 쓰는 컴퓨터에서 대화를 지켜 줘요.</p>
       <div class="card snd-list" role="radiogroup" aria-label="자동 잠금">${LOCK_OPTS.map(row).join('')}</div>
       <p class="sheet-desc">이 ${IS_PC ? '컴퓨터' : '휴대폰'}에만 적용돼요.${IS_PC ? ' 끼리톡 창과 대화방 창이 함께 잠겨요.' : ''} 잠겨 있는 동안 온 메시지는 내용 없이 개수만 보여요.</p>
+      ${IS_PC && api.noteLogin && !dbOutdated() ? `<div class="card snd-list"><div class="snd-row vib"><span>잠금을 풀 때도 휴대폰에 알림<small style="display:block;color:var(--ink3);font-weight:400;margin-top:2px">로그인할 때는 항상 휴대폰에 알림이 가요</small></span><button class="switch ${unlockAlertOn() ? 'on' : ''}" data-x="unlock-alert" role="switch" aria-checked="${unlockAlertOn()}" aria-label="잠금을 풀 때도 휴대폰에 알림"></button></div></div>` : ''}
       <div class="two" style="margin-top:6px"><button class="btn gray" data-x="lock-now">${ic('lock', 18)}지금 잠그기</button><button class="btn" data-close>확인</button></div>`,
     onMount(sheet) {
       sheet.addEventListener('click', (e) => {
         if (e.target.closest('[data-x="lock-now"]')) { closeAllSheets(); markActivityNow(); lockNow(); return; }
+        const ua = e.target.closest('[data-x="unlock-alert"]');
+        if (ua) {
+          const on = !unlockAlertOn();
+          if (!lsSet(UNLOCK_ALERT_KEY, on ? '1' : null)) { toast('이 브라우저에서는 저장되지 않아요', { error: true }); return; }
+          ua.classList.toggle('on', on); ua.setAttribute('aria-checked', String(on));
+          toast(on ? '잠금을 풀 때도 휴대폰에 알림이 가요' : '잠금을 풀 때는 알림이 가지 않아요');
+          return;
+        }
         const b = e.target.closest('[data-lockm]'); if (!b) return;
         const n = Number(b.dataset.lockm);
         if (!LOCK_OPTS.some((x) => x[0] === n)) return;
@@ -5544,22 +5566,75 @@ function savedOrAgain() {
   });
 }
 // 새 복구 코드 보여 주기 — '저장했어요' 없이 닫으면(뒤로 가기 등) 저장했는지 한 번 더 물음
-function showRecoveryCodeResult(code, { afterReset = false, onDone } = {}) {
+// v1.49: 복구 코드를 사진(PNG)으로 — 이 기기 안에서만 그림 (서버로 보내지 않음)
+async function recoveryImageBlob(code) {
+  try { if (document.fonts && document.fonts.load) await Promise.all([document.fonts.load("700 60px 'GmarketSans'"), document.fonts.load("500 30px 'GmarketSans'")]); } catch { /* 기본 글꼴 */ }
+  const W = 1080, H = 1350;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const F = (w, px) => `${w} ${px}px 'GmarketSans', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif`;
+  const round = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+  g.fillStyle = '#F6FBF9'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#4FD1AE'; g.fillRect(0, 0, W, 300);
+  g.fillStyle = '#0C3B30'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = F(700, 64); g.fillText(APP, W / 2, 120);
+  g.font = F(500, 38); g.fillText('비밀번호 복구 코드', W / 2, 210);
+  g.fillStyle = '#FFFFFF'; round(80, 380, W - 160, 300, 36); g.fill();
+  g.strokeStyle = '#4FD1AE'; g.lineWidth = 6; round(80, 380, W - 160, 300, 36); g.stroke();
+  g.fillStyle = '#1E2633'; g.font = F(700, 86);
+  const fit = () => { let px = 86; while (px > 40 && g.measureText(code).width > W - 220) { px -= 4; g.font = F(700, px); } };
+  fit(); g.fillText(code, W / 2, 530);
+  const d = new Date();
+  g.fillStyle = '#5B6574'; g.font = F(500, 32);
+  g.fillText(`만든 날: ${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`, W / 2, 760);
+  const lines = ['비밀번호를 잊었을 때', `로그인 화면 → '비밀번호를 잊었어요'`, '→ 아이디와 이 코드를 넣으면 바로 바꿀 수 있어요', '', '한 번 쓰면 새 코드로 바뀌어요', '다른 사람에게 보여 주거나 보내지 마세요'];
+  g.font = F(500, 34);
+  lines.forEach((t, i) => { if (!t) return; g.fillStyle = i >= 4 ? '#D2335C' : '#1E2633'; g.fillText(t, W / 2, 880 + i * 62); });
+  return new Promise((res) => { try { cv.toBlob((b) => res(b), 'image/png'); } catch { res(null); } });
+}
+// 브라우저(PC·휴대폰 인터넷·아이폰): 사진 파일로 내려받기 · 끼리톡 앱: 화면에 크게 띄워 캡처하게 안내
+async function saveRecoveryImage(code, { auto = false } = {}) {
+  if (IN_APP) { showRecoveryCapture(code); return false; }
+  const blob = await recoveryImageBlob(code);
+  if (!blob) { if (!auto) toast('사진을 만들지 못했어요. 화면을 캡처하거나 복사해 두세요', { error: true }); return false; }
+  const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
+  const u = URL.createObjectURL(blob); const a = document.createElement('a');
+  a.href = u; a.download = `kkiritalk-recovery-code-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.png`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+  toast(IS_PC ? '복구 코드를 사진으로 저장했어요 (다운로드 폴더)' : '복구 코드를 사진으로 저장했어요 (다운로드·파일 앱)', { ms: 4500 });
+  return true;
+}
+// 앱: 캡처하기 좋은 화면 (휴대폰 화면 캡처 = 전원 + 소리 줄이기 버튼을 함께)
+function showRecoveryCapture(code) {
+  const v = document.createElement('div');
+  v.className = 'viewer rc-capture';
+  v.innerHTML = `<div class="vbar"><button class="ibtn" data-v="close" aria-label="닫기">${ic('x', 24)}</button><div class="vt"><b>복구 코드</b><span>지금 화면을 캡처해 주세요</span></div><div style="width:44px"></div></div>
+    <div class="rc-cap-body"><div class="rc-cap-card"><div class="rc-cap-app">${esc(APP)} 비밀번호 복구 코드</div><div class="rc-cap-code">${esc(code)}</div>
+      <div class="rc-cap-note">비밀번호를 잊었을 때: 로그인 화면 → '비밀번호를 잊었어요' → 아이디와 이 코드 입력<br><b>다른 사람에게 보여 주지 마세요</b></div></div>
+      <p class="rc-cap-how">휴대폰의 <b>전원 버튼 + 소리 줄이기 버튼</b>을 함께 눌러 캡처하면 갤러리에 저장돼요</p></div>`;
+  let vid = 0;
+  const vclose = (fromPop) => { v.remove(); if (fromPop !== true) ovDone(vid); };
+  v.addEventListener('click', (e) => { if (e.target.closest('[data-v=close]')) vclose(); });
+  app.appendChild(v);
+  vid = ovPush(vclose, v);
+}
+function showRecoveryCodeResult(code, { afterReset = false, onDone, autoImg = true } = {}) {
   openSheet({
     title: afterReset ? '비밀번호를 바꿨어요' : '복구 코드가 만들어졌어요', bare: true,   // afterReset: true(복구 코드로) · 'ticket'(승인으로)
     body: `<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:16px">
         <div class="key-icon">${ic('key', 30)}</div>
         <h3 style="font-size:calc(19px * var(--fs, 1));font-weight:700;margin:14px 0 0;letter-spacing:-0.4px">${afterReset === 'ticket' ? '새 비밀번호를 정했어요' : afterReset ? '새 복구 코드도 함께 만들었어요' : '이 코드를 꼭 저장해 두세요'}</h3>
-        <p style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);margin:8px 0 0;line-height:1.6">${afterReset === 'ticket' ? '다음에 비밀번호를 잊으면 아래 <b>복구 코드</b>로 운영팀을 기다리지 않고 혼자 바로 바꿀 수 있어요. 꼭 저장해 두세요.' : afterReset ? '비밀번호를 바꿨어요. 방금 쓴 코드는 이제 쓸 수 없어요. 다음에 쓸 새 코드를 저장해 두세요.' : '비밀번호를 잊었을 때 이 코드로 혼자 바로 찾을 수 있어요.'}<br>화면을 캡처하거나 메모장에 적어 두세요. 다른 사람에게는 알려 주지 마세요.</p>
+        <p style="font-size:calc(14px * var(--fs, 1));color:var(--ink2);margin:8px 0 0;line-height:1.6">${afterReset === 'ticket' ? '다음에 비밀번호를 잊으면 아래 <b>복구 코드</b>로 운영팀을 기다리지 않고 혼자 바로 바꿀 수 있어요. 꼭 저장해 두세요.' : afterReset ? '비밀번호를 바꿨어요. 방금 쓴 코드는 이제 쓸 수 없어요. 다음에 쓸 새 코드를 저장해 두세요.' : '비밀번호를 잊었을 때 이 코드로 혼자 바로 찾을 수 있어요.'}<br>${IN_APP ? '화면을 캡처하거나 메모장에 적어 두세요.' : '<b>사진으로 자동 저장</b>했어요. 메모장에도 적어 두면 더 안전해요.'} 다른 사람에게는 알려 주지 마세요.</p>
         <div class="temp-pw rc-code" id="rcCodeView">${esc(code)}</div></div>
-      <button class="btn" data-copy style="margin-top:16px">${ic('copy', 20)}복사하기</button>
+      <div class="two" style="margin-top:16px"><button class="btn line" data-rcimg>${ic(IN_APP ? 'image' : 'download', 20)}${IN_APP ? '캡처 화면' : '사진 다시 저장'}</button><button class="btn" data-copy>${ic('copy', 20)}복사하기</button></div>
       <button class="btn text" id="rcSaved" style="margin-top:6px">저장했어요</button>`,
     onMount(sheet, close) {
       const dim = sheet.previousElementSibling; if (dim) dim.removeAttribute('data-close');   // 바깥을 잘못 눌러 코드를 놓치지 않게
       let saved = false;
       onSheetGone(sheet, async () => {
         // '다시 보기'를 눌렀을 때만 다시 보여 줌 (뒤로 가기로 또 닫으면 그냥 닫힘 — 두 창을 오가지 않게)
-        if (!saved && (await savedOrAgain()) === 'again') { showRecoveryCodeResult(code, { afterReset, onDone }); return; }
+        if (!saved && (await savedOrAgain()) === 'again') { showRecoveryCodeResult(code, { afterReset, onDone, autoImg: false }); return; }
         if (onDone) onDone();
       });
       $('[data-copy]', sheet).onclick = async (e) => {
@@ -5569,6 +5644,8 @@ function showRecoveryCodeResult(code, { afterReset = false, onDone } = {}) {
         toast('복구 코드를 복사했어요');
       };
       $('#rcSaved', sheet).onclick = () => { saved = true; close(); };
+      $('[data-rcimg]', sheet).onclick = () => { saveRecoveryImage(code); };   // v1.49
+      if (!IN_APP && autoImg) setTimeout(() => { if (sheet.isConnected) saveRecoveryImage(code, { auto: true }); }, 300);   // v1.49: 만들자마자 사진으로 저장
     },
   });
 }
@@ -5867,7 +5944,7 @@ async function renderHomeSec() {
 }
 
 // ---------- v1.20.2: 데이터베이스(schema.sql) 버전 확인 ----------
-const DB_VERSION_NEEDED = '1.33';   // 이 앱이 쓰는 데이터베이스 기능의 버전 (schema.sql 을 바꾸면 함께 올림)
+const DB_VERSION_NEEDED = '1.34';   // 이 앱이 쓰는 데이터베이스 기능의 버전 (schema.sql 을 바꾸면 함께 올림)
 const verNum = (v) => String(v || '0').split('.').reduce((a, x, i) => a + (Number(x) || 0) / (1000 ** i), 0);
 const dbOutdated = () => verNum(S.dbVersion) < verNum(DB_VERSION_NEEDED);
 function dbUpdateCard() {

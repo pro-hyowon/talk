@@ -111,8 +111,8 @@ export function createApi() {
       return r;   // { code, username }
     },
     async noteDevice(dev) { must(await sb.rpc('note_device', { p_dev: dev })); },
-    // v1.48: 새 PC 로그인 알림
-    async noteLogin(dev, label, kind) { return must(await sb.rpc('note_login', { p_dev: dev, p_label: label || '', p_kind: kind || '' })); },
+    // v1.48: PC 로그인 알림 (v1.49: 로그인할 때마다 · 잠금 풀기도 선택)
+    async noteLogin(dev, label, kind, skip) { return must(await sb.rpc('note_login', { p_dev: dev, p_label: label || '', p_kind: kind || '', p_skip: skip || null })); },
     async myLoginAlerts(dev) { return must(await sb.rpc('my_login_alerts', { p_dev: dev })) || []; },
     async ackLoginAlerts() { must(await sb.rpc('ack_login_alerts')); },
     async logoutOtherDevices(dev, keepEndpoint) {
