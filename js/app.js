@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.44';
+const VERSION = '1.45';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -2358,7 +2358,8 @@ async function openRoom(id) {
     <div class="safety-bar" id="safetyBar" role="note" hidden></div>
     <div class="msgs-wrap"><div class="msgs" id="msgs"><div class="spinner"></div></div>
       <button class="new-pill" id="newPill" data-act="to-bottom" hidden>새 메시지${ic('down', 16)}</button>
-      <div class="stk-preview" id="stkPreview" hidden></div></div>
+      <div class="stk-preview" id="stkPreview" hidden></div>
+      <button class="down-btn" id="downBtn" data-act="to-bottom" aria-label="맨 아래로" hidden>${ic('down', 22)}</button></div>
     <div class="composer" id="composer">
       <div class="crow">
         <button class="photo-btn" data-act="attach" aria-label="사진·파일·연락처 보내기">${ic('plus', 24)}</button>
@@ -2630,6 +2631,14 @@ function scrollBottom() {
   box.scrollTop = box.scrollHeight;
   if (S.room) S.room.atBottom = true;
   const pill = $('#newPill'); if (pill) pill.hidden = true;
+  const db = $('#downBtn'); if (db) db.hidden = true;
+}
+// v1.45: 위로 많이 올려 보고 있으면 오른쪽 아래에 '맨 아래로' 버튼 (새 메시지 알림이 떠 있을 땐 그것만)
+function updateDownBtn() {
+  const box = $('#msgs'); const db = $('#downBtn'); if (!box || !db) return;
+  const far = box.scrollHeight - box.scrollTop - box.clientHeight > Math.max(300, box.clientHeight * 0.6);
+  const pill = $('#newPill');
+  db.hidden = !far || !!(pill && !pill.hidden);
 }
 
 function addMessages(list, { forceBottom = false } = {}) {
@@ -2660,7 +2669,7 @@ function scheduleMsgs() {
     if (S.room !== R) return;
     renderMsgs();
     if (R.needBottom) scrollBottom();
-    else { const pill = $('#newPill'); if (pill) pill.hidden = false; }
+    else { const pill = $('#newPill'); if (pill) pill.hidden = false; const db = $('#downBtn'); if (db) db.hidden = true; }
     R.needBottom = false;
   }), 120);
 }
@@ -2842,6 +2851,7 @@ function wireComposer() {
     if (box.clientHeight !== lastH) return;   // 크기가 바뀌는 중에 생긴 스크롤은 무시 (위 ResizeObserver 가 처리)
     S.room.atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     if (S.room.atBottom) { const p = $('#newPill'); if (p) p.hidden = true; }
+    updateDownBtn();
     if (box.scrollTop < 80) loadOlder();
   }, { passive: true });
   box.addEventListener('load', (e) => { if (e.target.tagName === 'IMG' && S.room && S.room.atBottom) box.scrollTop = box.scrollHeight; }, true);
