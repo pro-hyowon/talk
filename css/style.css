@@ -1272,14 +1272,13 @@ html.pc #app { max-width: none; }
 .paste-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #room.drop-on .msgs-wrap::after { content: '여기에 놓으면 보낼 수 있어요'; position: absolute; inset: 10px; z-index: 6; display: flex; align-items: center; justify-content: center; border: 3px dashed var(--mint); border-radius: 20px; background: rgba(79,209,174,.12); color: var(--mint-ink); font-weight: 700; font-size: calc(16px * var(--fs, 1)); pointer-events: none; }
 
-/* v1.52: PC 화면 가리기 — 다른 프로그램을 쓰는 동안 대화 내용을 흐리게 (마우스를 올리면 보임) */
+/* v1.52: PC 화면 가리기 — 다른 프로그램을 쓰는 동안 가림 (마우스를 올리면 보임)
+   v1.54: 창 전체(위쪽 제목·이름·아래 메뉴까지)를 가림 */
 .sheet-list { margin: 12px 0 4px; padding-left: 18px; font-size: calc(14px * var(--fs, 1)); line-height: 1.7; color: var(--ink2); }
-html.pc .msgs, html.pc #mainBody, html.pc #roomTitle, html.pc .sheet, html.pc .stk-preview { transition: filter .15s ease; }
-html.priv-away #app:not(:hover) .msgs,
-html.priv-away #app:not(:hover) #mainBody,
-html.priv-away #app:not(:hover) #roomTitle,
-html.priv-away #app:not(:hover) .stk-preview,
-html.priv-away #app:not(:hover) .reply-bar,
-html.priv-away #app:not(:hover) #msgInput,
-html.priv-away #app:not(:hover) .sheet { filter: blur(9px); }
-html.priv-away #app:not(:hover)::after { content: '마우스를 올리면 보여요'; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 50; padding: 10px 16px; border-radius: 999px; background: rgba(30,38,51,.78); color: #fff; font-size: calc(14px * var(--fs, 1)); font-weight: 600; white-space: nowrap; pointer-events: none; }
+html.pc #app { transition: filter .15s ease; }
+html.priv-away:not(:hover) #app { filter: blur(18px) saturate(.6); }
+html.priv-away:not(:hover) body::after { content: '마우스를 올리면 보여요'; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 950; padding: 10px 16px; border-radius: 999px; background: rgba(30,38,51,.78); color: #fff; font: 600 calc(14px * var(--fs, 1)) var(--app-font, sans-serif); white-space: nowrap; pointer-events: none; }
+
+/* v1.53: PC — 마우스로 끌어서 메시지 글자를 골라 복사 */
+html.pc .msgs .bubble { -webkit-user-select: text; user-select: text; cursor: text; }
+html.pc .msgs .bubble img, html.pc .msgs .bubble button, html.pc .msgs .bubble a { cursor: pointer; }

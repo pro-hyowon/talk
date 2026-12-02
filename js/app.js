@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.52';
+const VERSION = '1.54';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -2014,7 +2014,9 @@ const privacyOn = () => IS_PC && lsGet(PRIV_KEY) === '1';
 function updatePrivacyBlur() {
   let away = false;
   if (privacyOn() && S.entered && !S.locked) { try { away = document.hidden || !document.hasFocus(); } catch { away = false; } }
+  const was = document.documentElement.classList.contains('priv-away');
   document.documentElement.classList.toggle('priv-away', away);
+  if (was !== away) refreshTitle();
 }
 window.addEventListener('blur', () => setTimeout(updatePrivacyBlur, 0));
 window.addEventListener('focus', () => updatePrivacyBlur());
@@ -3370,6 +3372,7 @@ let mainTimer = 0; let mainLast = 0;
 // v1.46: 창 제목 — 잠겨 있으면 이름만, PC 대화방 창은 방 이름, 그 밖에는 안 읽은 수
 function refreshTitle() {
   if (S.locked) { document.title = APP; return; }
+  if (document.documentElement.classList.contains('priv-away')) { document.title = '\u2800'; return; }   // v1.54: 화면 가리기 — 창 제목(작업 표시줄)에도 이름·끼리톡이 안 보이게
   if (WIN_ROOM && S.room && S.room.id === WIN_ROOM && S.room.info) { try { document.title = `${roomName(S.room.info, roomOthers())} - ${APP}`; return; } catch { /* 아래로 */ } }
   const n = S.badgeN || 0;
   document.title = n ? `(${n}) ${APP}` : APP;
@@ -3433,6 +3436,7 @@ function wireComposer() {
   // 새로 누르기 시작하면 '길게 누른 뒤 클릭 무시' 표시를 지움 (안 그러면 다음 누르기가 먹힘)
   box.addEventListener('pointerdown', () => { if (S.room) S.room.suppressClick = false; }, true);
   box.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;   // v1.53: PC 마우스는 끌어서 글자 선택 · 오른쪽 클릭이 메뉴
     const b = e.target.closest('.bubble'); if (!b || e.button > 0) return;
     const m = msgOf(b); if (!m) return;
     cancelLp();
@@ -3444,6 +3448,8 @@ function wireComposer() {
   box.addEventListener('contextmenu', (e) => {
     const b = e.target.closest('.bubble'); if (!b) return;
     const m = msgOf(b); if (!m) return;
+    // v1.53: 마우스로 글자를 골라 둔 채 오른쪽 클릭 → 브라우저의 '복사' 메뉴 그대로
+    try { const sel = getSelection(); if (sel && !sel.isCollapsed && String(sel).trim() && b.contains(sel.anchorNode)) return; } catch { /* 없음 */ }
     e.preventDefault(); cancelLp(); showMsgMenu(m);
   });
   wireSwipeReply(box, cancelLp, msgOf);
@@ -3487,6 +3493,29 @@ document.addEventListener('keydown', (e) => {
   }
   e.preventDefault(); escArmAt = 0;
   backFromRoom();
+});
+// v1.53: PC — 대화방 어디를 눌러도 입력칸으로 (버튼·사진·링크는 그대로, 글자를 끌어 골랐으면 그대로)
+function focusComposer() {
+  const ta = $('#msgInput');
+  if (!ta || ta.disabled || ta.readOnly || !ta.offsetParent) return false;
+  if (document.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch { ta.focus(); } }
+  return true;
+}
+document.addEventListener('click', (e) => {
+  if (!IS_PC || !S.entered || !S.room || S.locked || anyOverlayOpen() || e.button !== 0) return;
+  const room = $('#room'); const t = e.target;
+  if (!room || !t || !t.closest || !room.contains(t)) return;
+  if (t.closest('button, a, input, textarea, select, label, img, video, audio, [data-act], [contenteditable], [role=button], .sticker-panel, .msg-menu')) return;
+  try { const sel = getSelection(); if (sel && !sel.isCollapsed && String(sel).trim()) return; } catch { /* 없음 */ }
+  focusComposer();
+});
+document.addEventListener('keydown', (e) => {
+  if (!IS_PC || !S.entered || !S.room || S.locked || anyOverlayOpen() || e.defaultPrevented) return;
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('input, textarea, select, [contenteditable]')) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'v' || e.key === 'V')) { focusComposer(); return; }   // 붙여넣기가 입력칸으로
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.length === 1 || e.key === 'Process' || e.isComposing) focusComposer();   // 바로 글자를 치면 입력칸으로 (한글 포함)
 });
 // 클립보드의 사진(화면 캡처 등) — 대화방에서 Ctrl+V
 document.addEventListener('paste', (e) => {
@@ -4724,7 +4753,7 @@ function wireSwipeReply(box, cancelLp, msgOf) {
     const icn = $('.sw-ic', s.mw); if (icn) icn.remove();
   };
   box.addEventListener('pointerdown', (e) => {
-    if (e.button > 0 || isNoticeRoom() || !$('#msgInput')) return;
+    if (e.button > 0 || e.pointerType === 'mouse' || isNoticeRoom() || !$('#msgInput')) return;   // v1.53: 마우스로 끌면 글자 선택 (밀어서 답장은 손가락만)
     const el = e.target.closest('.msg'); if (!el) return;
     const m = msgOf(el);
     if (!m || !isNum(m.id) || m.kind === 'deleted' || m.kind === 'system') return;
