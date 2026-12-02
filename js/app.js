@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.51';
+const VERSION = '1.52';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -1179,6 +1179,7 @@ async function getCaptchaToken() {
 
 function renderAuth(mode = 'login') {
   clearLockState();   // v1.46: 로그인 화면에서는 잠금이 필요 없음
+  document.documentElement.classList.remove('priv-away');   // v1.52
   const signup = mode === 'signup';
   app.innerHTML = authShell(`
     <div class="seg"><button type="button" data-mode="login" class="${signup ? '' : 'on'}">로그인</button><button type="button" data-mode="signup" class="${signup ? 'on' : ''}">회원가입</button></div>
@@ -1315,6 +1316,7 @@ async function enterApp(id, { snap = null } = {}) {
   if (S.entered && S.uid === id) { if (S.snapWait) resumeSnap(id); return; }   // 기다리던 중 로그인 확인이 됨 → 바로 이어서
   S.uid = id; S.entered = true; S.snapOk = false; S.friendsOk = false; S.roomsOk = false;
   checkLock();   // v1.46: 쉬는 사이 잠길 시간이 지났으면 화면을 보여 주기 전에 잠금
+  updatePrivacyBlur();   // v1.52
   if (snap) {   // v1.42: 지난 화면을 바로
     try {
       S.fromSnap = true;
@@ -2003,6 +2005,56 @@ function showLockSettings() {
   });
 }
 
+// ---------------------------------------------------------------------
+// v1.52: PC 화면 가리기 — 다른 프로그램을 쓰는 동안 대화 내용을 흐리게 (회사 PC에서 옆 사람이 보지 못하게)
+//   마우스를 끼리톡 창 위에 올리면 보이고, 창을 누르면(쓰기 시작하면) 그대로 보임. 이 PC에만 저장
+// ---------------------------------------------------------------------
+const PRIV_KEY = 'kkiri-privacy';
+const privacyOn = () => IS_PC && lsGet(PRIV_KEY) === '1';
+function updatePrivacyBlur() {
+  let away = false;
+  if (privacyOn() && S.entered && !S.locked) { try { away = document.hidden || !document.hasFocus(); } catch { away = false; } }
+  document.documentElement.classList.toggle('priv-away', away);
+}
+window.addEventListener('blur', () => setTimeout(updatePrivacyBlur, 0));
+window.addEventListener('focus', () => updatePrivacyBlur());
+document.addEventListener('visibilitychange', () => updatePrivacyBlur());
+window.addEventListener('storage', (e) => {
+  if (e.key !== PRIV_KEY) return;
+  updatePrivacyBlur();
+  if (S.entered && S.tab === 'more' && !S.room && $('#main')) renderMain();
+});
+setInterval(() => { if (privacyOn()) updatePrivacyBlur(); }, 2000);   // 창 전환을 놓친 경우 대비
+function setPrivacy(on) {
+  if (!lsSet(PRIV_KEY, on ? '1' : null)) { toast('이 브라우저에서는 저장되지 않아요', { error: true }); return false; }
+  updatePrivacyBlur();
+  return true;
+}
+function showPrivacySettings() {
+  openSheet({
+    title: '화면 가리기',
+    body: `<p class="sheet-desc" style="margin-top:0">회사처럼 여럿이 있는 곳에서 옆 사람이 대화를 보지 못하게 해요. 켜 두면 <b>다른 프로그램(엑셀 등)을 쓰는 동안</b> ${esc(APP)} 창의 대화 내용이 <b>흐리게</b> 가려져요.</p>
+      <div class="card snd-list"><div class="snd-row vib"><span>화면 가리기 사용</span><button class="switch ${privacyOn() ? 'on' : ''}" data-x="priv" role="switch" aria-checked="${privacyOn()}" aria-label="화면 가리기"></button></div></div>
+      <ul class="sheet-list"><li><b>잠깐 보기</b>: 마우스를 ${esc(APP)} 창 위에 올리면 보여요</li><li><b>쓰기</b>: 창을 누르면 그대로 보여요</li><li>자리를 비울 때는 <b>자동 잠금</b>(또는 '지금 잠그기')을 함께 쓰면 더 안전해요</li></ul>
+      ${api.setPushPrefs && !dbOutdated() && push.supported() ? `<p class="sheet-desc">화면 오른쪽 아래에 뜨는 <b>알림에도 내용이 보여요.</b> 알림에 이름만 보이게 하거나 숨기려면 아래를 눌러 주세요.</p>
+      <button class="btn line" data-x="disp" style="margin-top:4px">${ic('chat', 18)}알림에 보이는 내용 바꾸기</button>` : ''}
+      <button class="btn" data-close style="margin-top:10px">확인</button>`,
+    onMount(sheet, close) {
+      sheet.addEventListener('click', (e) => {
+        const sw = e.target.closest('[data-x="priv"]');
+        if (sw) {
+          const on = !privacyOn();
+          if (!setPrivacy(on)) return;
+          sw.classList.toggle('on', on); sw.setAttribute('aria-checked', String(on));
+          toast(on ? '다른 프로그램을 쓰는 동안 대화 내용을 가려요' : '화면 가리기를 껐어요');
+          if (S.tab === 'more' && !S.room) renderMain();
+          return;
+        }
+        if (e.target.closest('[data-x="disp"]')) { close(); setTimeout(() => showDisplaySettings(), 0); }
+      });
+    },
+  });
+}
 function showDisplaySettings() {
   const row = (attr, k, label, on) => `<button class="snd-row ${on ? 'on' : ''}" ${attr}="${k}" role="radio" aria-checked="${on}"><span>${esc(label)}</span><span class="ck">${ic('check', 16)}</span></button>`;
   const demo = () => {
@@ -2696,6 +2748,7 @@ function deviceCardHtml() {
   const chev = ic('chev', 18, 'color:#A3ABB6;flex:none');
   const rows = [];
   if (IS_PC) {
+    rows.push(`<button class="item" data-act="privacy"><span class="tile lav">${ic('shield', 19)}</span><span class="label">화면 가리기<span class="sub">${privacyOn() ? '켜짐 · 다른 프로그램을 쓰는 동안 대화를 흐리게' : '꺼짐 · 회사 PC에서 옆 사람이 못 보게'}</span></span>${chev}</button>`);   // v1.52
     if (api.verifyPassword) rows.push(`<button class="item" data-act="auto-lock"><span class="tile mint">${ic('lock', 19)}</span><span class="label">자동 잠금<span class="sub">${esc(lockSub())}</span></span>${chev}</button>`);
     if (!isStandalone()) rows.push(`<button class="item" data-act="install"><span class="tile mint">${ic('install', 19)}</span><span class="label">PC에 설치<span class="sub">바탕화면·작업 표시줄에 ${esc(APP)} 아이콘을 만들어요</span></span>${chev}</button>`);
     return rows.length ? `<div class="card" id="devCard" data-dev="pc"><div class="card-head">PC 전용</div>${rows.join('')}</div>` : '';
@@ -7041,6 +7094,7 @@ app.addEventListener('click', async (e) => {
     case 'font': showFontSettings(); break;   // v1.43
     case 'fsize': showFontSizeSettings(); break;   // v1.44
     case 'auto-lock': showLockSettings(); break;   // v1.46
+    case 'privacy': showPrivacySettings(); break;   // v1.52
     case 'admin-purge-msgs': {   // v1.21
       if (!S.msgKeepDays) { toast('대화 보관 기간이 \'기간 없이\' 로 되어 있어요'); break; }
       if (!(await ask('기간 지난 대화를 지금 지울까요?', `보낸 지 ${S.msgKeepDays}일이 지난 대화(글)를 서버에서 지워요. 되돌릴 수 없어요.`, '지우기', true))) break;
