@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.50';
+const VERSION = '1.51';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -73,6 +73,12 @@ function applyFontSize(k = fsizePref()) {
 }
 applyFontSize();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) applyFontSize(); });   // 휴대폰 글자 크기를 바꾸고 돌아왔을 때
+// v1.51: PC — 다른 창(끼리톡 창)에서 글자 크기·글씨체를 바꾸면 이미 열려 있는 대화방 창에도 바로 적용
+window.addEventListener('storage', (e) => {
+  if (e.key === FSIZE_KEY) applyFontSize();
+  else if (e.key === FONT_KEY) applyFont();
+  else if (e.key === null) { applyFontSize(); applyFont(); }   // 저장소를 통째로 지움
+});
 const ic = (name, size = 24, style = '') => `<svg width="${size}" height="${size}" aria-hidden="true"${style ? ` style="${style}"` : ''}><use href="#mt-${name}"></use></svg>`;
 
 // v1.26: 새 주소로 이사 — 예전 주소(vercel.app)로 열면 안내 화면을 보여 주고 새 주소로 보냄
