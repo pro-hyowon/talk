@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.49';
+const VERSION = '1.50';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -3404,6 +3404,87 @@ function wireComposer() {
     if (files.length > 10) toast('파일은 한 번에 10개까지 보낼 수 있어요');
     for (const f of files.slice(0, 10)) await sendFileMsg(f, null, R);
   };
+}
+
+// ---------------------------------------------------------------------
+// v1.50: PC — Esc로 대화방 닫기 · 캡처한 사진 붙여넣기(Ctrl+V) · 끌어다 놓아 보내기
+// ---------------------------------------------------------------------
+function roomCanAttach() {
+  const b = $('#composer [data-act=attach]');
+  return !!(S.room && !S.locked && b && !b.hidden);
+}
+function anyOverlayOpen() { return !!($('.sheet-back') || $('.viewer') || $('#lockScr')); }
+let escArmAt = 0;
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !S.entered || !S.room || S.locked) return;
+  if ($('.sheet-back') || $('#lockScr')) return;   // 열린 창이 먼저 닫힘
+  const v = $('.viewer'); if (v) { e.preventDefault(); const c = $('[data-v=close]', v); if (c) c.click(); return; }   // 사진 크게 보기 닫기
+  const sp = $('#stickerPanel'); if (sp && !sp.hidden) { e.preventDefault(); toggleStickers(false); return; }
+  const ta = $('#msgInput');
+  if (ta && ta.value.trim() && Date.now() - escArmAt > 2500) {   // 보내지 않은 글이 있으면 한 번 더 눌러야 닫힘
+    e.preventDefault(); escArmAt = Date.now();
+    toast('보내지 않은 글이 있어요. Esc를 한 번 더 누르면 닫혀요', { ms: 2500 });
+    return;
+  }
+  e.preventDefault(); escArmAt = 0;
+  backFromRoom();
+});
+// 클립보드의 사진(화면 캡처 등) — 대화방에서 Ctrl+V
+document.addEventListener('paste', (e) => {
+  if (!S.entered || !S.room || anyOverlayOpen() || !e.clipboardData) return;
+  const t = e.target;
+  if (t && t.closest && t.closest('input, textarea, [contenteditable]') && t.id !== 'msgInput') return;   // 다른 입력칸에 붙여넣기는 그대로
+  const files = [...(e.clipboardData.files || [])].filter((f) => f && /^image\//.test(f.type));
+  if (!files.length) return;   // 글자 붙여넣기는 그대로
+  let txt = ''; try { txt = e.clipboardData.getData('text/plain') || ''; } catch { txt = ''; }
+  if (txt.trim()) return;   // 엑셀 칸처럼 글자와 그림이 함께 복사된 경우는 글자로 붙여넣기
+  e.preventDefault();
+  if (!roomCanAttach()) { toast('이 대화방에서는 사진을 보낼 수 없어요', { error: true }); return; }
+  confirmSendFiles(files, S.room);
+});
+// 파일·사진을 대화방으로 끌어다 놓기
+let dragDepth = 0;
+const dragHasFiles = (e) => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
+const setDropUi = (on) => { const r = $('#room'); if (r) r.classList.toggle('drop-on', on); };
+document.addEventListener('dragenter', (e) => { if (!dragHasFiles(e) || !S.room || anyOverlayOpen()) return; e.preventDefault(); dragDepth++; if (roomCanAttach()) setDropUi(true); });
+document.addEventListener('dragover', (e) => { if (!dragHasFiles(e) || !S.entered) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = S.room && roomCanAttach() && !anyOverlayOpen() ? 'copy' : 'none'; });
+document.addEventListener('dragleave', (e) => { if (!dragHasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) setDropUi(false); });
+document.addEventListener('drop', (e) => {
+  if (!dragHasFiles(e)) return;
+  if (!S.entered) return;
+  e.preventDefault(); dragDepth = 0; setDropUi(false);   // 브라우저가 파일을 열어 버리지 않게
+  if (!S.room) { if (!anyOverlayOpen()) toast('대화방을 연 뒤 그 안에 놓아 주세요'); return; }
+  if (anyOverlayOpen()) return;
+  if (!roomCanAttach()) { toast('이 대화방에서는 파일을 보낼 수 없어요', { error: true }); return; }
+  const files = [...(e.dataTransfer.files || [])].filter(Boolean);
+  if (files.length) confirmSendFiles(files, S.room);
+});
+// 보내기 전에 한 번 보여 주고 확인 (Enter: 보내기 · Esc: 취소)
+function confirmSendFiles(list, R) {
+  if (!R || S.room !== R) return;
+  let files = list;
+  if (files.length > 10) { toast('한 번에 10개까지 보낼 수 있어요'); files = files.slice(0, 10); }
+  const imgs = files.filter((f) => /^image\/(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(f.type));
+  const others = files.filter((f) => !imgs.includes(f));
+  const urls = imgs.map((f) => { try { return URL.createObjectURL(f); } catch { return ''; } });
+  const title = !others.length ? `사진 ${imgs.length}장 보내기` : !imgs.length ? `파일 ${others.length}개 보내기` : `${files.length}개 보내기`;
+  openSheet({
+    title,
+    body: `<div class="paste-prev">${urls.map((u) => (u ? `<img src="${esc(u)}" alt="보낼 사진">` : '')).join('')}${others.map((f) => `<div class="paste-file">${ic('file', 18)}<span>${esc(f.name || '파일')}</span></div>`).join('')}</div>
+      <p class="sheet-desc"><b>${esc(roomName(R.info, roomOthers()))}</b>에 보낼까요?${IS_PC ? ' <span style="color:var(--ink3)">(Enter: 보내기 · Esc: 취소)</span>' : ''}</p>
+      <div class="two"><button class="btn gray" data-close>취소</button><button class="btn" data-x="send">보내기</button></div>`,
+    onMount(sheet, close) {
+      let sent = false;
+      const send = async () => {
+        if (sent) return; sent = true; close();
+        for (const f of imgs) await sendPhoto(f, null, R);
+        for (const f of others) await sendFileMsg(f, null, R);
+      };
+      $('[data-x=send]', sheet).onclick = send;
+      onSheetGone(sheet, () => setTimeout(() => urls.forEach((u) => { try { if (u) URL.revokeObjectURL(u); } catch { /* 없음 */ } }), 60000));
+      setTimeout(() => { const b = $('[data-x=send]', sheet); if (b && b.isConnected) b.focus(); }, 50);   // Enter로 바로 보내기
+    },
+  });
 }
 
 async function sendText(retryMsg) {
