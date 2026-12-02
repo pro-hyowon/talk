@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.54';
+const VERSION = '1.55';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -38,6 +38,17 @@ let WIN_ROOM = (() => {
 document.documentElement.classList.toggle('pc', IS_PC);
 document.documentElement.classList.toggle('win-room', !!WIN_ROOM);
 if (IS_PC && !WIN_ROOM) { try { if (!window.name) window.name = 'kkiri-main'; } catch { /* 없음 */ } }
+// v1.55: 알림을 눌러 열린 대화방 창(PC)은 크게 열리므로 대화방 창 크기로 줄임 (안 되는 브라우저는 그대로)
+if (WIN_ROOM && IS_PC && !window.opener) {
+  try {
+    if ((window.outerWidth || 0) > 720) {
+      const sh = (window.screen && (screen.availHeight || screen.height)) || 800; const sw = (window.screen && (screen.availWidth || screen.width)) || 1280;
+      const H = Math.min(760, Math.max(480, sh - 80)); const Wd = Math.min(460, sw);
+      window.resizeTo(Wd, H);
+      window.moveTo(Math.max(0, sw - Wd - 40), Math.max(0, Math.round((sh - H) / 3)));
+    }
+  } catch { /* 크기를 바꿀 수 없음 */ }
+}
 
 // 아이콘 모음을 한 번만 문서에 넣고 <use>로 불러 씀
 document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${SPRITE}</defs></svg>`);
@@ -53,7 +64,8 @@ function applyFont(v = fontPref()) {
 applyFont();
 // v1.44: 글자 크기 — '보통'은 휴대폰 글자 크기 설정과 상관없이 원래 크기, 고르면 그 배율 (이 기기에만 저장)
 const FSIZE_KEY = 'kkiri-fsize';
-const FSIZES = [['s', '작게', 0.9], ['m', '보통', 1], ['l', '크게', 1.15], ['xl', '아주 크게', 1.3]];
+const FSIZES = [['xs', '아주 작게', 0.8], ['s', '작게', 0.9], ['m', '보통', 1], ['l', '크게', 1.15], ['xl', '아주 크게', 1.3]];   // v1.55: '아주 작게' 추가
+const FSIZE_M = FSIZES.find((x) => x[0] === 'm');
 const fsizePref = () => { let v = null; try { v = localStorage.getItem(FSIZE_KEY); } catch { /* 없음 */ } return FSIZES.some((x) => x[0] === v) ? v : 'm'; };
 // 휴대폰 글자 크기 설정 때문에 앱 글자가 몇 배 커졌는지 (같은 글자를 화면과 그림판(캔버스)에서 재서 비교 — 그림판은 그 설정을 안 따름)
 function phoneTextZoom() {
@@ -67,7 +79,7 @@ function phoneTextZoom() {
   } catch { return 1; }
 }
 function applyFontSize(k = fsizePref()) {
-  const f = phoneTextZoom(); const m = (FSIZES.find((x) => x[0] === k) || FSIZES[1])[2];
+  const f = phoneTextZoom(); const m = (FSIZES.find((x) => x[0] === k) || FSIZE_M)[2];
   document.documentElement.style.setProperty('--fz', String(1 / f));
   document.documentElement.style.setProperty('--fs', String(m / f));
 }
@@ -2411,6 +2423,7 @@ function openRoomWindow(id) {
     let left = sx + ow + 12 + n * 28;
     if (left + W > sw) left = Math.max(0, Math.min(sw - W, sx + 60 + n * 28));
     const top = Math.max(0, Math.min(sh - H, (Number(window.screenY) || 0) + 20 + n * 28));
+    winSync({ t: 'room-reopen', room: id });   // v1.55: 알림으로 따로 열린 같은 방 창이 있으면 그 창은 닫힘 (창이 두 개 생기지 않게)
     w = window.open(roomWinUrl(id), 'kkiri-room-' + id, `popup=yes,width=${W},height=${H},left=${Math.round(left)},top=${Math.round(top)}`);
   } catch { w = null; }
   if (!w) return false;   // 팝업이 막힘 → 이 창에서 열기
@@ -2460,6 +2473,7 @@ if (winCh) {
       const r = S.rooms.find((x) => x.room_id === d.room);
       if (r && r.unread) { r.unread = 0; updateBadges(); scheduleMain(); }
     }
+    if (d.t === 'room-reopen' && WIN_ROOM && WIN_ROOM === d.room && !window.opener) { try { window.close(); } catch { /* 닫을 수 없으면 그대로 둠 */ } return; }
     if (d.t === 'gone' && typeof d.room === 'string' && S.rooms.some((x) => x.room_id === d.room)) {
       S.rooms = S.rooms.filter((x) => x.room_id !== d.room);
       updateBadges(); scheduleMain();
@@ -2787,7 +2801,7 @@ function renderMore(head, body) {
     </div>
     <div class="card">
       <div class="card-head">화면</div>
-      <button class="item" data-act="fsize"><span class="tile lav">${ic('search', 19)}</span><span class="label">글자 크기<span class="sub">${esc((FSIZES.find((x) => x[0] === fsizePref()) || FSIZES[1])[1])}${fsizePref() === 'm' ? ' (기본)' : ''}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+      <button class="item" data-act="fsize"><span class="tile lav">${ic('search', 19)}</span><span class="label">글자 크기<span class="sub">${esc((FSIZES.find((x) => x[0] === fsizePref()) || FSIZE_M)[1])}${fsizePref() === 'm' ? ' (기본)' : ''}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
       <button class="item" data-act="font"><span class="tile lav">${ic('pencil', 19)}</span><span class="label">글씨체<span class="sub">${fontPref() === 'system' ? `${DEV_WORD} 글씨체` : '기본'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
     </div>
     ${deviceCardHtml()}

@@ -1,5 +1,5 @@
 // 끼리톡 서비스 워커 — 앱 화면 캐시(오프라인에서도 열림) + 푸시 알림 수신·클릭 처리
-const CACHE = 'kkiritalk-v1.54';
+const CACHE = 'kkiritalk-v1.55';
 const SHELL = [
   './',
   './index.html',
@@ -127,8 +127,16 @@ self.addEventListener('notificationclick', (e) => {
     // v1.46: PC — 그 대화방 창이 열려 있으면 그 창을 앞으로, 아니면 끼리톡(목록) 창이 먼저 처리
     const rm = /^#\/room\/([0-9a-f-]{36})$/i.exec(hash);
     if (rm) {
-      const rw = wins.find((w) => roomOfWin(w) === rm[1].toLowerCase());
+      const rid = rm[1].toLowerCase();
+      const rw = wins.find((w) => roomOfWin(w) === rid);
       if (rw) { try { await rw.focus(); return; } catch { /* 아래로 */ } }
+      // v1.55: PC — 그 대화방을 별도의 창으로 엶 (끼리톡 목록 창 안에서 열리지 않게)
+      if (isDesk) {
+        try {
+          const nw = await self.clients.openWindow(new URL(`./?w=room&r=${rid}#/room/${rid}`, self.registration.scope).href);
+          if (nw) return;
+        } catch { /* 열지 못하면 예전처럼 */ }
+      }
     }
     wins.sort((a, b) => (roomOfWin(a) ? 1 : 0) - (roomOfWin(b) ? 1 : 0));
     const w = wins[0];
