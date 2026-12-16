@@ -1,5 +1,5 @@
 // 끼리톡 서비스 워커 — 앱 화면 캐시(오프라인에서도 열림) + 푸시 알림 수신·클릭 처리
-const CACHE = 'kkiritalk-v1.55';
+const CACHE = 'kkiritalk-v1.56';
 const SHELL = [
   './',
   './index.html',
@@ -94,6 +94,10 @@ self.addEventListener('push', (e) => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const w of wins) { try { w.postMessage({ type: 'push' }); } catch { /* 무시 */ } }   // v1.42: 열린 화면이 바로 다시 확인 (비밀번호 찾기 승인 등)
     if (!isTest && !isAppleWebKit && wins.some(inUse)) return;
+    // v1.56: 기기가 꺼져 있다가 켜지며 늦게 도착한 알림은 띄우지 않음 (그사이 다른 기기에서 읽었을 수 있음 · 앱을 열면 안 읽은 수로 보임)
+    //   PC 15분, 휴대폰 1시간. 아이폰(사파리)은 규정상 받은 알림을 모두 띄워야 해서 제외
+    const age = typeof d.ts === 'number' ? Date.now() - d.ts : 0;
+    if (!isTest && !isAppleWebKit && age > (isDesk ? 15 : 60) * 60000) return;
     await self.registration.showNotification(d.title || '끼리톡', {
       body: d.body || '새 메시지가 도착했습니다.',
       tag: d.tag || 'minitalk',

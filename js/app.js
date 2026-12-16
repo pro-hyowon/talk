@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.55';
+const VERSION = '1.56';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -38,6 +38,16 @@ let WIN_ROOM = (() => {
 document.documentElement.classList.toggle('pc', IS_PC);
 document.documentElement.classList.toggle('win-room', !!WIN_ROOM);
 if (IS_PC && !WIN_ROOM) { try { if (!window.name) window.name = 'kkiri-main'; } catch { /* 없음 */ } }
+// v1.56: PC — 끼리톡이 이미 열려 있으면 아이콘을 눌러도 새 창을 또 열지 않고 열린 창을 앞으로 (manifest 의 launch_handler: focus-existing)
+//   브라우저가 고른 창이 대화방 창이면 끼리톡(목록) 창을 앞으로 보이려 해 봄
+try {
+  if (IS_PC && window.launchQueue && typeof window.launchQueue.setConsumer === 'function') {
+    window.launchQueue.setConsumer(() => {
+      if (!WIN_ROOM) return;
+      try { const o = window.opener; if (o && !o.closed && o.location.origin === location.origin) o.focus(); } catch { /* 없음 */ }
+    });
+  }
+} catch { /* 지원 안 함 */ }
 // v1.55: 알림을 눌러 열린 대화방 창(PC)은 크게 열리므로 대화방 창 크기로 줄임 (안 되는 브라우저는 그대로)
 if (WIN_ROOM && IS_PC && !window.opener) {
   try {

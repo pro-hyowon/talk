@@ -90,7 +90,9 @@ export async function encryptPayload(p256dhB64: string, authB64: string, plainte
 
 export type Sub = { endpoint: string; p256dh: string; auth: string; preview?: string | null; popup?: boolean | null };
 
-export async function sendWebPush(sub: Sub, payload: string, vapid: { publicKey: string; signKey: CryptoKey; subject: string }, ttl = 86400): Promise<number> {
+// v1.56: 꺼져 있던 기기(컴퓨터·휴대폰)가 켜졌을 때 오래된 알림이 한꺼번에 뜨지 않게 — 알림은 1시간까지만 기다렸다 전달 (예전 24시간)
+export const PUSH_TTL = 3600;
+export async function sendWebPush(sub: Sub, payload: string, vapid: { publicKey: string; signKey: CryptoKey; subject: string }, ttl = PUSH_TTL): Promise<number> {
   const body = await encryptPayload(sub.p256dh, sub.auth, enc.encode(payload));
   const res = await fetch(sub.endpoint, {
     method: 'POST',
@@ -182,9 +184,9 @@ export async function sendFcm(token: string, msg: Msg, sa: ServiceAccount, acces
     body: JSON.stringify({ message: {
       token,
       notification: { title: msg.title, body: msg.body },
-      data: { tag: msg.tag, url: msg.url },
+      data: { tag: msg.tag, url: msg.url, ts: String(Date.now()) },
       android: {
-        priority: 'HIGH', ttl: '86400s',
+        priority: 'HIGH', ttl: `${PUSH_TTL}s`,
         notification: {
           channel_id: fcmChannel(snd, popup), tag: msg.tag, ...(raw ? { sound: raw } : {}), icon: 'ic_stat_kkiri', color: '#4FD1AE',
           notification_priority: quiet ? 'PRIORITY_DEFAULT' : 'PRIORITY_HIGH', default_vibrate_timings: true,   // 안드로이드 7 이하(채널 없음)에서도 (팝업을 끄지 않았으면) 위에 뜨고 진동
@@ -255,7 +257,7 @@ export async function handler(req: Request): Promise<Response> {
   const dead: string[] = [];
   let sent = 0, failed = 0;
   const results = await Promise.allSettled(
-    webSubs.map((s) => sendWebPush(s, JSON.stringify(msgFor(msg, s.preview, alt)), { publicKey, signKey: cachedKey!, subject })),
+    webSubs.map((s) => sendWebPush(s, JSON.stringify({ ...msgFor(msg, s.preview, alt), ts: Date.now() }), { publicKey, signKey: cachedKey!, subject })),   // v1.56: ts = 보낸 시각
   );
   results.forEach((r, i) => {
     if (r.status === 'fulfilled' && r.value >= 200 && r.value < 300) sent++;
