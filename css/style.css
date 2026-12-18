@@ -1276,9 +1276,24 @@ html.pc #app { max-width: none; }
    v1.54: 창 전체(위쪽 제목·이름·아래 메뉴까지)를 가림 */
 .sheet-list { margin: 12px 0 4px; padding-left: 18px; font-size: calc(14px * var(--fs, 1)); line-height: 1.7; color: var(--ink2); }
 html.pc #app { transition: filter .15s ease; }
-html.priv-away:not(:hover) #app { filter: blur(18px) saturate(.6); }
+html.priv-away:not(:hover) #app { filter: blur(var(--priv-blur, 18px)) saturate(.6); }
 html.priv-away:not(:hover) body::after { content: '마우스를 올리면 보여요'; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 950; padding: 10px 16px; border-radius: 999px; background: rgba(30,38,51,.78); color: #fff; font: 600 calc(14px * var(--fs, 1)) var(--app-font, sans-serif); white-space: nowrap; pointer-events: none; }
 
 /* v1.53: PC — 마우스로 끌어서 메시지 글자를 골라 복사 */
 html.pc .msgs .bubble { -webkit-user-select: text; user-select: text; cursor: text; }
 html.pc .msgs .bubble img, html.pc .msgs .bubble button, html.pc .msgs .bubble a { cursor: pointer; }
+
+/* v1.57: 화면 가리기 흐림 정도 (0~100) — 대화방 위쪽 버튼의 조절 창 · 더보기 설정 */
+html.pc #msgs { transition: filter .12s ease; }
+html.priv-preview #msgs { filter: blur(var(--priv-blur, 18px)); }
+.priv-pop { position: absolute; top: calc(var(--safe-t, 0px) + 58px); right: 10px; z-index: 30; width: min(320px, calc(100% - 20px)); background: #fff; border-radius: 18px; padding: 12px 16px 14px; box-shadow: 0 12px 36px rgba(20,28,40,.18), 0 0 0 1px rgba(30,38,51,.06); animation: mtFade .15s; }
+.pp-title { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: calc(15px * var(--fs, 1)); }
+.pp-title b { flex: 1; }
+.pp-title .pp-x { width: 32px; height: 32px; margin-right: -8px; }
+.pp-slider { margin-top: 8px; }
+.pp-head { display: flex; justify-content: space-between; align-items: baseline; font-size: calc(14px * var(--fs, 1)); color: var(--ink2); }
+.pp-head b { font-size: calc(18px * var(--fs, 1)); color: var(--mint-ink); min-width: 2.5em; text-align: right; }
+.pp-range { width: 100%; margin: 10px 0 4px; accent-color: var(--mint); cursor: pointer; height: 24px; }
+.pp-scale { display: flex; justify-content: space-between; font-size: calc(12px * var(--fs, 1)); color: var(--ink3); }
+.pp-note { margin: 10px 0 0; font-size: calc(12.5px * var(--fs, 1)); line-height: 1.55; color: var(--ink3); }
+.pp-card { padding: 12px 16px 14px; margin-top: 10px; }

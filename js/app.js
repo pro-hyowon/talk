@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.56';
+const VERSION = '1.57';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -2033,6 +2033,71 @@ function showLockSettings() {
 // ---------------------------------------------------------------------
 const PRIV_KEY = 'kkiri-privacy';
 const privacyOn = () => IS_PC && lsGet(PRIV_KEY) === '1';
+// v1.57: 흐림 정도 0~100 (0 = 끔). 이 PC에만 저장, 기본 60 (= 예전과 같은 흐림)
+const PRIV_LEVEL_KEY = 'kkiri-privacy-level';
+function privLevel() { const n = Math.round(Number(lsGet(PRIV_LEVEL_KEY))); return n >= 1 && n <= 100 ? n : 60; }
+function privShownLevel() { return privacyOn() ? privLevel() : 0; }   // 슬라이더에 보이는 값 (꺼져 있으면 0)
+function applyPrivLevel(v = privLevel()) {
+  const px = Math.round(Math.max(0, Math.min(100, v)) * 0.3);   // 100 → 30px
+  document.documentElement.style.setProperty('--priv-blur', `${px}px`);
+}
+applyPrivLevel();
+// 슬라이더를 움직임: 0이면 끄고, 1~100이면 그 정도로 켬
+function setPrivLevel(v) {
+  v = Math.round(Math.max(0, Math.min(100, Number(v) || 0)));
+  const ok = v > 0 ? lsSet(PRIV_LEVEL_KEY, String(v)) && lsSet(PRIV_KEY, '1') : lsSet(PRIV_KEY, null);
+  if (!ok) { toast('이 브라우저에서는 저장되지 않아요', { error: true }); return false; }
+  applyPrivLevel(v > 0 ? v : privLevel());
+  updatePrivacyBlur();
+  return true;
+}
+const privLevelText = (v) => (v > 0 ? String(v) : '끔');
+function privSliderHtml(id) {
+  const v = privShownLevel();
+  return `<div class="pp-slider"><div class="pp-head"><span>흐림 정도</span><b data-ppval>${privLevelText(v)}</b></div>
+    <input type="range" class="pp-range" id="${id}" min="0" max="100" step="1" value="${v}" aria-label="화면 가리기 흐림 정도 (0은 끔)">
+    <div class="pp-scale"><span>0 (끔)</span><span>100 (가장 흐리게)</span></div></div>`;
+}
+// 슬라이더 연결 — 움직이는 동안 대화가 그만큼 흐려져서 미리 볼 수 있음
+let privPreviewT = 0;
+function wirePrivSlider(root, onChange) {
+  const r = root.querySelector('.pp-range'); if (!r) return;
+  const label = root.querySelector('[data-ppval]');
+  const preview = (v) => {
+    applyPrivLevel(v);
+    document.documentElement.classList.toggle('priv-preview', v > 0);
+    clearTimeout(privPreviewT);
+    privPreviewT = setTimeout(() => document.documentElement.classList.remove('priv-preview'), 1200);
+  };
+  r.addEventListener('input', () => { const v = Number(r.value); if (label) label.textContent = privLevelText(v); preview(v); });
+  r.addEventListener('change', () => { const v = Number(r.value); if (setPrivLevel(v) && onChange) onChange(v); });
+}
+function syncPrivSliders() {
+  const v = privShownLevel();
+  $$('.pp-range').forEach((r) => { if (document.activeElement !== r) r.value = String(v); });
+  $$('[data-ppval]').forEach((x) => { x.textContent = privLevelText(v); });
+  $$('[data-x="priv"]').forEach((sw) => { sw.classList.toggle('on', v > 0); sw.setAttribute('aria-checked', String(v > 0)); });
+}
+// 대화방 위쪽의 가리기 버튼 → 흐림 정도 조절 창
+function closePrivPop() { const p = $('#privPop'); if (p) p.remove(); document.documentElement.classList.remove('priv-preview'); }
+function togglePrivPop() {
+  if ($('#privPop')) { closePrivPop(); return; }
+  const room = $('#room'); if (!room || !IS_PC) return;
+  const pop = document.createElement('div');
+  pop.id = 'privPop'; pop.className = 'priv-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', '화면 가리기');
+  pop.innerHTML = `<div class="pp-title">${ic('shield', 18)}<b>화면 가리기</b><button class="ibtn pp-x" data-pp="close" aria-label="닫기">${ic('x', 18)}</button></div>
+    ${privSliderHtml('ppRange')}
+    <p class="pp-note">다른 프로그램을 쓰는 동안 이만큼 흐려져요. 움직이는 동안 대화에 미리 보여 드려요. 마우스를 창 위에 올리면 보여요.</p>`;
+  room.appendChild(pop);
+  wirePrivSlider(pop, () => syncPrivSliders());   // 값은 창 안에 크게 보이므로 따로 알림은 띄우지 않음
+  pop.addEventListener('click', (e) => { if (e.target.closest('[data-pp="close"]')) closePrivPop(); });
+  setTimeout(() => { const r = $('#ppRange', pop); if (r) r.focus(); }, 30);
+}
+document.addEventListener('pointerdown', (e) => {   // 창 밖을 누르면 닫힘
+  const p = $('#privPop'); if (!p) return;
+  if (p.contains(e.target) || (e.target.closest && e.target.closest('[data-act="priv-pop"]'))) return;
+  closePrivPop();
+}, true);
 function updatePrivacyBlur() {
   let away = false;
   if (privacyOn() && S.entered && !S.locked) { try { away = document.hidden || !document.hasFocus(); } catch { away = false; } }
@@ -2044,13 +2109,15 @@ window.addEventListener('blur', () => setTimeout(updatePrivacyBlur, 0));
 window.addEventListener('focus', () => updatePrivacyBlur());
 document.addEventListener('visibilitychange', () => updatePrivacyBlur());
 window.addEventListener('storage', (e) => {
-  if (e.key !== PRIV_KEY) return;
+  if (e.key !== PRIV_KEY && e.key !== PRIV_LEVEL_KEY) return;
+  applyPrivLevel(); syncPrivSliders();   // v1.57: 다른 창에서 바꾼 흐림 정도도 바로
   updatePrivacyBlur();
   if (S.entered && S.tab === 'more' && !S.room && $('#main')) renderMain();
 });
 setInterval(() => { if (privacyOn()) updatePrivacyBlur(); }, 2000);   // 창 전환을 놓친 경우 대비
 function setPrivacy(on) {
   if (!lsSet(PRIV_KEY, on ? '1' : null)) { toast('이 브라우저에서는 저장되지 않아요', { error: true }); return false; }
+  applyPrivLevel();
   updatePrivacyBlur();
   return true;
 }
@@ -2059,17 +2126,20 @@ function showPrivacySettings() {
     title: '화면 가리기',
     body: `<p class="sheet-desc" style="margin-top:0">회사처럼 여럿이 있는 곳에서 옆 사람이 대화를 보지 못하게 해요. 켜 두면 <b>다른 프로그램(엑셀 등)을 쓰는 동안</b> ${esc(APP)} 창의 대화 내용이 <b>흐리게</b> 가려져요.</p>
       <div class="card snd-list"><div class="snd-row vib"><span>화면 가리기 사용</span><button class="switch ${privacyOn() ? 'on' : ''}" data-x="priv" role="switch" aria-checked="${privacyOn()}" aria-label="화면 가리기"></button></div></div>
+      <div class="card pp-card">${privSliderHtml('privRangeSheet')}</div>
       <ul class="sheet-list"><li><b>잠깐 보기</b>: 마우스를 ${esc(APP)} 창 위에 올리면 보여요</li><li><b>쓰기</b>: 창을 누르면 그대로 보여요</li><li>자리를 비울 때는 <b>자동 잠금</b>(또는 '지금 잠그기')을 함께 쓰면 더 안전해요</li></ul>
       ${api.setPushPrefs && !dbOutdated() && push.supported() ? `<p class="sheet-desc">화면 오른쪽 아래에 뜨는 <b>알림에도 내용이 보여요.</b> 알림에 이름만 보이게 하거나 숨기려면 아래를 눌러 주세요.</p>
       <button class="btn line" data-x="disp" style="margin-top:4px">${ic('chat', 18)}알림에 보이는 내용 바꾸기</button>` : ''}
       <button class="btn" data-close style="margin-top:10px">확인</button>`,
     onMount(sheet, close) {
+      wirePrivSlider(sheet, () => { syncPrivSliders(); if (S.tab === 'more' && !S.room) renderMain(); });   // v1.57
       sheet.addEventListener('click', (e) => {
         const sw = e.target.closest('[data-x="priv"]');
         if (sw) {
           const on = !privacyOn();
           if (!setPrivacy(on)) return;
           sw.classList.toggle('on', on); sw.setAttribute('aria-checked', String(on));
+          syncPrivSliders();
           toast(on ? '다른 프로그램을 쓰는 동안 대화 내용을 가려요' : '화면 가리기를 껐어요');
           if (S.tab === 'more' && !S.room) renderMain();
           return;
@@ -2774,7 +2844,7 @@ function deviceCardHtml() {
   const chev = ic('chev', 18, 'color:#A3ABB6;flex:none');
   const rows = [];
   if (IS_PC) {
-    rows.push(`<button class="item" data-act="privacy"><span class="tile lav">${ic('shield', 19)}</span><span class="label">화면 가리기<span class="sub">${privacyOn() ? '켜짐 · 다른 프로그램을 쓰는 동안 대화를 흐리게' : '꺼짐 · 회사 PC에서 옆 사람이 못 보게'}</span></span>${chev}</button>`);   // v1.52
+    rows.push(`<button class="item" data-act="privacy"><span class="tile lav">${ic('shield', 19)}</span><span class="label">화면 가리기<span class="sub">${privacyOn() ? `켜짐 · 흐림 정도 ${privLevel()}` : '꺼짐 · 회사 PC에서 옆 사람이 못 보게'}</span></span>${chev}</button>`);   // v1.52
     if (api.verifyPassword) rows.push(`<button class="item" data-act="auto-lock"><span class="tile mint">${ic('lock', 19)}</span><span class="label">자동 잠금<span class="sub">${esc(lockSub())}</span></span>${chev}</button>`);
     if (!isStandalone()) rows.push(`<button class="item" data-act="install"><span class="tile mint">${ic('install', 19)}</span><span class="label">PC에 설치<span class="sub">바탕화면·작업 표시줄에 ${esc(APP)} 아이콘을 만들어요</span></span>${chev}</button>`);
     return rows.length ? `<div class="card" id="devCard" data-dev="pc"><div class="card-head">PC 전용</div>${rows.join('')}</div>` : '';
@@ -2941,6 +3011,7 @@ async function openRoom(id) {
   el.innerHTML = `
     <div class="bar">${WIN_ROOM ? `<button class="ibtn" data-act="room-back" aria-label="창 닫기">${ic('x', 22)}</button>` : `<button class="ibtn" data-act="room-back" aria-label="뒤로">${ic('back', 24)}</button>`}
       <div class="ttl" id="roomTitle"></div>
+      ${IS_PC ? `<button class="ibtn" data-act="priv-pop" aria-label="화면 가리기 흐림 정도">${ic('shield', 21)}</button>` : ''}
       <button class="ibtn" data-act="room-mute" id="roomMuteBtn" aria-label="이 방 알림 끄기" hidden>${ic('bell', 22)}</button>
       <button class="ibtn" data-act="room-menu" id="roomMenuBtn" aria-label="채팅방 메뉴" hidden>${ic('menu', 24)}</button></div>
     <div class="safety-bar" id="safetyBar" role="note" hidden></div>
@@ -3005,6 +3076,7 @@ function setupNoticeComposer() {
 }
 
 function closeRoom() {
+  closePrivPop();   // v1.57
   S.roomToken++;
   if (S.room) stopWatchReads(S.room);
   if (S.room && S.room.ro) { S.room.ro.disconnect(); S.room.ro = null; }
@@ -3507,6 +3579,7 @@ let escArmAt = 0;
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !S.entered || !S.room || S.locked) return;
   if ($('.sheet-back') || $('#lockScr')) return;   // 열린 창이 먼저 닫힘
+  if ($('#privPop')) { e.preventDefault(); closePrivPop(); return; }   // v1.57
   const v = $('.viewer'); if (v) { e.preventDefault(); const c = $('[data-v=close]', v); if (c) c.click(); return; }   // 사진 크게 보기 닫기
   const sp = $('#stickerPanel'); if (sp && !sp.hidden) { e.preventDefault(); toggleStickers(false); return; }
   const ta = $('#msgInput');
@@ -3529,7 +3602,7 @@ document.addEventListener('click', (e) => {
   if (!IS_PC || !S.entered || !S.room || S.locked || anyOverlayOpen() || e.button !== 0) return;
   const room = $('#room'); const t = e.target;
   if (!room || !t || !t.closest || !room.contains(t)) return;
-  if (t.closest('button, a, input, textarea, select, label, img, video, audio, [data-act], [contenteditable], [role=button], .sticker-panel, .msg-menu')) return;
+  if (t.closest('button, a, input, textarea, select, label, img, video, audio, [data-act], [contenteditable], [role=button], .sticker-panel, .msg-menu, .priv-pop')) return;
   try { const sel = getSelection(); if (sel && !sel.isCollapsed && String(sel).trim()) return; } catch { /* 없음 */ }
   focusComposer();
 });
@@ -7085,6 +7158,7 @@ app.addEventListener('click', async (e) => {
     case 'pick-photo': $('#photoInput').click(); break;
     case 'attach': showAttach(); break;
     case 'room-mute': if (S.room) toggleRoomMute(S.room.id, !isMuted(S.room.id)); break;
+    case 'priv-pop': togglePrivPop(); break;   // v1.57
     case 'react': { const m = S.room && S.room.msgs.find((x) => String(x.id) === el.dataset.id); if (m) toggleReact(m, el.dataset.e); break; }
     case 'jump-reply': jumpTo(el.dataset.id); break;
     case 'cancel-reply': cancelReply(); break;
