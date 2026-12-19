@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.57';
+const VERSION = '1.60';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -3203,7 +3203,7 @@ function renderMsgs() {
   // 새로 그린 이모티콘 중 방금 온 것만 움직이게
   if (created.length) {
     const byId = new Map(ms.map((m) => [String(m.id), m]));
-    created.forEach((el) => { const m = byId.get(el.dataset.k); if (m && m.anim) { const b = el.querySelector('.bubble.sticker'); if (b) b.classList.add('play'); } });
+    created.forEach((el) => { const m = byId.get(el.dataset.k); if (m && m.anim) { const b = el.querySelector('.bubble.sticker'); if (b) { b.classList.add('play'); istPlay(b, 3); } } });
   }
   // 같은 사람이 같은 분에 이어 보내면 시간은 마지막 메시지에만 (표시만 바꿔서 다시 그리지 않음)
   for (const el of box.children) el.classList.toggle('nolast', notLast.has(el.dataset.k));
@@ -3825,6 +3825,42 @@ function stkHtml(id, size = 120) {
   if (!c) return `<span class="cst-miss">${stickerSvg('?', size)}</span>`;
   return `<img class="cst" src="${esc(c.url)}" width="${size}" height="${size}" alt="${esc(c.title)}" loading="lazy" decoding="async" draggable="false">`;
 }
+// v1.60: AI 영상 이모티콘 재생 — 멈춤 그림(.f.webp) ↔ 움직이는 그림(.a.webp)
+//   움직이는 그림은 한 번만 받아 두고(blob), 재생할 때마다 새 주소를 만들어 처음부터 다시 움직이게 함 (인터넷으로 다시 받지 않음)
+//   loops: 몇 번 움직일지 (0 = 멈출 때까지 계속). 휴대폰의 '움직임 줄이기' 설정이면 움직이지 않음
+const IST_BLOBS = new Map();
+const istReduce = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+function istBlob(u) {
+  let p = IST_BLOBS.get(u);
+  if (!p) {
+    p = fetch(u).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('sticker ' + r.status))));
+    p.catch(() => IST_BLOBS.delete(u));
+    IST_BLOBS.set(u, p);
+    if (IST_BLOBS.size > 60) IST_BLOBS.delete(IST_BLOBS.keys().next().value);   // 너무 많이 쌓이지 않게
+  }
+  return p;
+}
+function istReset(img) {
+  clearTimeout(img._istT); img._istT = 0; img._istGen = (img._istGen || 0) + 1;
+  if (img._istUrl) { const u = img._istUrl; img._istUrl = ''; setTimeout(() => URL.revokeObjectURL(u), 1000); }
+  if (img.dataset.still && img.getAttribute('src') !== img.dataset.still) img.src = img.dataset.still;
+}
+function istPlay(root, loops = 3) {
+  if (!root || istReduce()) return;
+  root.querySelectorAll('img[data-anim]').forEach((img) => {
+    istReset(img);
+    const gen = img._istGen;
+    istBlob(img.dataset.anim).then((blob) => {
+      if (img._istGen !== gen || !img.isConnected) return;   // 그사이 멈추거나 다시 눌림
+      const url = URL.createObjectURL(blob);
+      img._istUrl = url; img.src = url;
+      const ms = Number(img.dataset.ms) || 1200;
+      if (loops > 0) img._istT = setTimeout(() => { if (img._istGen === gen) istReset(img); }, ms * loops);
+    }).catch(() => {});
+  });
+}
+function istStop(root) { if (root) root.querySelectorAll('img[data-anim]').forEach(istReset); }
+
 const RECENT_KEY = 'minitalk-recent-stickers';
 const STK_TAB_KEY = 'kkiri-stk-tab';   // v1.38: 이모티콘 창에서 마지막으로 본 탭
 function recentStickers() {
@@ -3880,13 +3916,14 @@ function pickSticker(id) {
   pv.innerHTML = `<button class="stk-big" data-act="send" aria-label="이모티콘 보내기">${stkHtml(id, 112)}</button>
     <button class="ibtn sm stk-x" data-act="unpick-sticker" aria-label="선택 취소">${ic('x', 18)}</button>`;
   pv.hidden = false;
-  $$('#stickerPanel .stk').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
+  $$('#stickerPanel .stk').forEach((b) => { const on = b.dataset.id === id; b.classList.toggle('on', on); if (on) istPlay(b, 0); else istStop(b); });
+  istPlay(pv, 0);   // v1.59: 미리보기는 계속 움직임
   $('#sendBtn').disabled = false;
 }
 function unpickSticker() {
   if (S.room) S.room.pick = null;
-  const pv = $('#stkPreview'); if (pv) { pv.hidden = true; pv.innerHTML = ''; }
-  $$('#stickerPanel .stk.on').forEach((b) => b.classList.remove('on'));
+  const pv = $('#stkPreview'); if (pv) { istStop(pv); pv.hidden = true; pv.innerHTML = ''; }
+  $$('#stickerPanel .stk.on').forEach((b) => { b.classList.remove('on'); istStop(b); });
   const ta = $('#msgInput'); const b = $('#sendBtn');
   if (ta && b) b.disabled = !ta.value.trim();
 }
@@ -7123,6 +7160,7 @@ app.addEventListener('click', async (e) => {
     case 'stickers': toggleStickers(); break;
     case 'replay-sticker':
       el.classList.remove('play'); void el.offsetWidth; el.classList.add('play');
+      istPlay(el, 3);   // v1.60: AI 영상 이모티콘도 다시
       break;
     case 'pick-sticker': pickSticker(el.dataset.id); break;
     case 'unpick-sticker': unpickSticker(); break;

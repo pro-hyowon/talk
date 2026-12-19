@@ -1297,3 +1297,104 @@ html.priv-preview #msgs { filter: blur(var(--priv-blur, 18px)); }
 .pp-scale { display: flex; justify-content: space-between; font-size: calc(12px * var(--fs, 1)); color: var(--ink3); }
 .pp-note { margin: 10px 0 0; font-size: calc(12.5px * var(--fs, 1)); line-height: 1.55; color: var(--ink3); }
 .pp-card { padding: 12px 16px 14px; margin-top: 10px; }
+
+/* ---------- v1.58: 움직이는 그림 이모티콘 (stickers/<묶음>/<번호>.webp) ----------
+   새로 온 이모티콘은 3번(빠른 움직임은 6번) 움직이고 멈춤, 누르면 다시. 고른 것·미리보기는 계속 움직임 */
+.ist { position: relative; display: inline-block; vertical-align: middle; line-height: 0; flex: none; }
+.ist > img { display: block; width: 100%; height: 100%; object-fit: contain; transform-origin: 50% 88%; -webkit-user-drag: none; user-select: none; }
+.ist .fx { position: absolute; inset: 0; pointer-events: none; }
+.ist .fx i { position: absolute; width: 17%; height: 17%; opacity: 0; background: center / contain no-repeat; }
+.stk .ist { width: 100% !important; height: auto !important; max-width: 84px; aspect-ratio: 1; }
+.stk-big .ist { display: block; }
+.bubble.sticker .ist { display: block; }
+:is(.play, .stk.on, .stk-big) .ist { --n: 3; --n2: 6; }
+:is(.stk.on, .stk-big) .ist { --n: infinite; --n2: infinite; }
+
+/* 몸 움직임 */
+:is(.play, .stk.on, .stk-big) .ist.m-wave > img { animation: istWave 1.2s ease-in-out var(--n); }
+@keyframes istWave { 0%,100%{transform:none}20%{transform:rotate(-5deg)}45%{transform:rotate(5deg)}70%{transform:rotate(-3deg)}85%{transform:rotate(2deg)} }
+:is(.play, .stk.on, .stk-big) .ist.m-sway > img { animation: istSway 1.8s ease-in-out var(--n); }
+@keyframes istSway { 0%,100%{transform:none}25%{transform:translateX(-3%) rotate(-4deg)}75%{transform:translateX(3%) rotate(4deg)} }
+:is(.play, .stk.on, .stk-big) .ist.m-bounce > img { animation: istBounce 1s ease-in-out var(--n); }
+@keyframes istBounce { 0%,100%{transform:none}30%{transform:translateY(-7%) scale(.98,1.03)}55%{transform:scale(1.04,.95)}75%{transform:translateY(-2%)} }
+:is(.play, .stk.on, .stk-big) .ist.m-jump > img { animation: istJump 1s ease-in-out var(--n); }
+@keyframes istJump { 0%,100%{transform:none}18%{transform:scale(1.07,.9)}45%{transform:translateY(-13%) scale(.96,1.05)}70%{transform:scale(1.05,.93)}85%{transform:none} }
+:is(.play, .stk.on, .stk-big) .ist.m-pulse > img { animation: istPulse 1.1s ease-in-out var(--n); }
+@keyframes istPulse { 0%,100%{transform:none}15%{transform:scale(1.08)}30%{transform:scale(.99)}45%{transform:scale(1.06)}65%{transform:none} }
+:is(.play, .stk.on, .stk-big) .ist.m-shake > img { animation: istShake .6s ease-in-out var(--n2); }
+@keyframes istShake { 0%,100%{transform:none}20%{transform:translateX(-4%) rotate(-2deg)}40%{transform:translateX(4%) rotate(2deg)}60%{transform:translateX(-3%)}80%{transform:translateX(3%)} }
+:is(.play, .stk.on, .stk-big) .ist.m-tremble > img { animation: istTremble .5s linear var(--n2); }
+@keyframes istTremble { 0%,100%{transform:none}25%{transform:translate(-1.5%,1%) rotate(-1deg)}50%{transform:translate(1.5%,0)}75%{transform:translate(-1%,1%) rotate(1deg)} }
+:is(.play, .stk.on, .stk-big) .ist.m-nod > img { animation: istNod 1s ease-in-out var(--n); }
+@keyframes istNod { 0%,100%{transform:none}25%{transform:translateY(4%) rotate(2deg) scale(1,.97)}50%{transform:none}70%{transform:translateY(3%) scale(1,.98)} }
+:is(.play, .stk.on, .stk-big) .ist.m-bow > img { animation: istBow 1.5s ease-in-out var(--n); }
+@keyframes istBow { 0%,100%{transform:none}35%,65%{transform:translateY(6%) scale(1.03,.9)} }
+:is(.play, .stk.on, .stk-big) .ist.m-tilt > img { animation: istTilt 1.6s ease-in-out var(--n); }
+@keyframes istTilt { 0%,100%{transform:none}25%,65%{transform:rotate(-8deg)}80%{transform:rotate(2deg)} }
+:is(.play, .stk.on, .stk-big) .ist.m-jolt > img { animation: istJolt 1.1s ease-out var(--n); }
+@keyframes istJolt { 0%,100%{transform:none}10%{transform:translateY(-6%) scale(1.13)}25%{transform:scale(.97)}38%{transform:scale(1.04)}50%{transform:none} }
+:is(.play, .stk.on, .stk-big) .ist.m-breathe > img { animation: istBreathe 2.4s ease-in-out var(--n); }
+@keyframes istBreathe { 0%,100%{transform:none}50%{transform:scale(1.03,.97) translateY(1.5%)} }
+:is(.play, .stk.on, .stk-big) .ist.m-giggle > img { animation: istGiggle .5s ease-in-out var(--n2); }
+@keyframes istGiggle { 0%,100%{transform:none}25%{transform:translateY(-3%) rotate(-3deg)}75%{transform:translateY(-3%) rotate(3deg)} }
+:is(.play, .stk.on, .stk-big) .ist.m-float > img { animation: istFloat 2s ease-in-out var(--n); }
+@keyframes istFloat { 0%,100%{transform:none}50%{transform:translateY(-5%) rotate(1.5deg)} }
+:is(.play, .stk.on, .stk-big) .ist.m-wiggle > img { animation: istWiggle .9s ease-in-out var(--n); }
+@keyframes istWiggle { 0%,100%{transform:none}20%{transform:rotate(-6deg) scale(1.04)}45%{transform:rotate(6deg) scale(1.04)}70%{transform:rotate(-3deg)} }
+:is(.play, .stk.on, .stk-big) .ist.m-bob > img { animation: istBob .55s ease-in-out var(--n2); }
+@keyframes istBob { 0%,100%{transform:none}50%{transform:translateY(-3.5%)} }
+:is(.play, .stk.on, .stk-big) .ist.m-nom > img { animation: istNom .5s ease-in-out var(--n2); }
+@keyframes istNom { 0%,100%{transform:none}50%{transform:scale(1.04,.95)} }
+:is(.play, .stk.on, .stk-big) .ist.m-droop > img { animation: istDroop 2s ease-in-out var(--n); }
+@keyframes istDroop { 0%,100%{transform:none}40%,70%{transform:translateY(5%) scale(1.02,.94) rotate(-2deg)} }
+
+/* 효과 — 하트·반짝이·쿨쿨·땀·꽃가루·화남·음표 */
+.ist.fx-hearts .fx i { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21C3 15 1.5 9.5 4.5 6.5c2.3-2.3 5.6-1.6 7.5 1 1.9-2.6 5.2-3.3 7.5-1C22.5 9.5 21 15 12 21z' fill='%23FF5C7A' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E"); }
+.ist.fx-sparkles .fx i { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.5c1 6.2 2.3 7.5 10.5 10.5C14.3 15 13 16.3 12 22.5 11 16.3 9.7 15 1.5 12 9.7 9 11 7.7 12 1.5z' fill='%23FFD84D' stroke='%23fff' stroke-width='1.4'/%3E%3C/svg%3E"); }
+.ist.fx-zzz .fx i { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 5h14L5 19h14' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M5 5h14L5 19h14' fill='none' stroke='%233D5A99' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.ist.fx-drops .fx i { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2c4 5.5 6.5 9 6.5 12.5a6.5 6.5 0 0 1-13 0C5.5 11 8 7.5 12 2z' fill='%236EC6FF' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E"); }
+.ist.fx-confetti .fx i { width: 9%; height: 9%; border-radius: 2px; background: #FF7F98; }
+.ist.fx-confetti .fx i:nth-child(2) { background: #FFD84D; }
+.ist.fx-confetti .fx i:nth-child(3) { background: #59C2FF; }
+.ist.fx-confetti .fx i:nth-child(4) { background: #4FD1AE; }
+.ist.fx-anger .fx i { width: 22%; height: 22%; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M9 3q0 6-6 6M15 3q0 6 6 6M9 21q0-6-6-6M15 21q0-6 6-6' stroke='%23fff' stroke-width='5.5'/%3E%3Cpath d='M9 3q0 6-6 6M15 3q0 6 6 6M9 21q0-6-6-6M15 21q0-6 6-6' stroke='%23F0383B' stroke-width='3'/%3E%3C/g%3E%3C/svg%3E"); }
+.ist.fx-notes .fx i { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 18V5l11-2v13' fill='none' stroke='%23fff' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M9 18V5l11-2v13' fill='none' stroke='%237A5CFF' stroke-width='2.4' stroke-linejoin='round'/%3E%3Ccircle cx='6' cy='18' r='3.4' fill='%237A5CFF' stroke='%23fff' stroke-width='1.4'/%3E%3Ccircle cx='17' cy='16' r='3.4' fill='%237A5CFF' stroke='%23fff' stroke-width='1.4'/%3E%3C/svg%3E"); }
+
+/* 효과 자리 (1~4번째) */
+.ist .fx i:nth-child(1) { left: 4%; top: 30%; }
+.ist .fx i:nth-child(2) { left: 78%; top: 22%; }
+.ist .fx i:nth-child(3) { left: 66%; top: 4%; }
+.ist .fx i:nth-child(4) { left: 18%; top: 6%; }
+.ist.fx-zzz .fx i:nth-child(1) { left: 66%; top: 26%; width: 11%; height: 11%; }
+.ist.fx-zzz .fx i:nth-child(2) { left: 75%; top: 15%; width: 14%; height: 14%; }
+.ist.fx-zzz .fx i:nth-child(3) { left: 85%; top: 3%; }
+.ist.fx-anger .fx i:nth-child(1) { left: 74%; top: 6%; }
+.ist.fx-drops .fx i:nth-child(1) { left: 10%; top: 18%; width: 12%; height: 12%; }
+.ist.fx-drops .fx i:nth-child(2) { left: 80%; top: 26%; width: 10%; height: 10%; }
+.ist.fx-confetti .fx i:nth-child(1) { left: 12%; top: 4%; }
+.ist.fx-confetti .fx i:nth-child(2) { left: 34%; top: 0; }
+.ist.fx-confetti .fx i:nth-child(3) { left: 62%; top: 2%; }
+.ist.fx-confetti .fx i:nth-child(4) { left: 84%; top: 6%; }
+
+/* 효과 움직임 (1번 i 부터 조금씩 늦게) */
+.ist .fx i:nth-child(2) { --dl: .35s; }
+.ist .fx i:nth-child(3) { --dl: .7s; }
+.ist .fx i:nth-child(4) { --dl: .5s; }
+:is(.play, .stk.on, .stk-big) .ist.fx-hearts .fx i,
+:is(.play, .stk.on, .stk-big) .ist.fx-notes .fx i { animation: istFxRise 1.4s ease-out var(--dl, 0s) var(--n) both; }
+@keyframes istFxRise { 0%{opacity:0;transform:translateY(30%) scale(.5)}20%{opacity:1}60%{opacity:1;transform:translateY(-90%) scale(1) rotate(-8deg)}100%{opacity:0;transform:translateY(-160%) scale(.9) rotate(8deg)} }
+:is(.play, .stk.on, .stk-big) .ist.fx-sparkles .fx i { animation: istFxTwinkle 1.2s ease-in-out var(--dl, 0s) var(--n) both; }
+@keyframes istFxTwinkle { 0%,100%{opacity:0;transform:scale(.2) rotate(0)}40%{opacity:1;transform:scale(1.1) rotate(45deg)}70%{opacity:.9;transform:scale(.8) rotate(70deg)} }
+:is(.play, .stk.on, .stk-big) .ist.fx-zzz .fx i { animation: istFxZz 1.8s ease-out var(--dl, 0s) var(--n) both; }
+@keyframes istFxZz { 0%{opacity:0;transform:translate(-40%,40%) scale(.6)}25%{opacity:1}100%{opacity:0;transform:translate(40%,-60%) scale(1.1)} }
+:is(.play, .stk.on, .stk-big) .ist.fx-drops .fx i { animation: istFxDrop 1.3s ease-in var(--dl, 0s) var(--n) both; }
+@keyframes istFxDrop { 0%{opacity:0;transform:translateY(-40%) scale(.7)}20%{opacity:1;transform:none}100%{opacity:0;transform:translateY(160%)} }
+:is(.play, .stk.on, .stk-big) .ist.fx-confetti .fx i { animation: istFxConf 1.4s ease-in var(--dl, 0s) var(--n) both; }
+@keyframes istFxConf { 0%{opacity:0;transform:translateY(-60%) rotate(0)}15%{opacity:1}100%{opacity:0;transform:translateY(500%) rotate(300deg)} }
+:is(.play, .stk.on, .stk-big) .ist.fx-anger .fx i { animation: istFxAnger .6s ease-in-out 0s var(--n2) both; }
+@keyframes istFxAnger { 0%,100%{opacity:1;transform:scale(.8)}50%{opacity:1;transform:scale(1.2)} }
+@media (prefers-reduced-motion: reduce) {
+  .ist > img, .ist .fx i { animation: none !important; }
+}
+/* v1.58: PC는 창이 넓으니 이모티콘 칸을 더 많이 (휴대폰은 그대로 4칸) */
+html.pc .stk-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
