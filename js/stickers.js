@@ -4,6 +4,8 @@
 //  메시지에는 이모티콘 이름(id)만 저장됩니다. (예: m_hi)
 //  움직임은 css/style.css 의 CSS 애니메이션 — 새로 온 이모티콘만 3번 움직이고 멈춰요 (누르면 다시).
 // =====================================================================
+import { IMG_PACKS } from './stickers-img.js';   // v1.58: 움직이는 그림 이모티콘
+
 const MINT = '#4FD1AE';
 const MINT_D = '#2FB592';
 const INK = '#0C3B30';
@@ -484,6 +486,7 @@ export const STICKER_PACKS = [
   { id: 'love', name: '연인', list: mkFig(PACK_LOVE, '#FF7F98') },
   { id: 'family', name: '가족', list: mkFig(PACK_FAMILY, ORANGE) },
   { id: 'work', name: '직장', list: mkFig(PACK_WORK, BLUE) },
+  ...IMG_PACKS,   // v1.58: 기존 묶음은 그대로 두고 뒤에 추가
 ];
 export const STICKERS = STICKER_PACKS.flatMap((p) => p.list);
 const BY_ID = new Map(STICKERS.map((s) => [s.id, s]));
@@ -493,7 +496,22 @@ export const stickerLabel = (id) => (BY_ID.get(id) || { label: '이모티콘' })
 // 이모티콘 그림 (모르는 이름이면 물음표 말풍선)
 export function stickerSvg(id, size = 120) {
   const s = BY_ID.get(id);
+  if (s && s.img) return stickerImg(s, size);
   const inner = s ? s.inner
     : `<g transform="translate(15 3) scale(1.4)"><path d="${BODY}" fill="#E3E8EC"/>${word(32, 35, '?', 18, '#A3ABB6')}</g>`;
   return `<svg class="sticker-svg" width="${size}" height="${size}" viewBox="0 0 120 120" role="img" aria-label="${s ? s.label : '이모티콘'}" font-family="GmarketSans, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">${inner}</svg>`;
+}
+
+// v1.58: 그림 이모티콘 — 그림은 크게(대화 140px), 움직임은 css 의 .ist.m-* / 효과는 .fx-* (하트·반짝이 등 3개)
+const FX_N = { hearts: 3, sparkles: 3, zzz: 3, drops: 2, confetti: 4, anger: 1, notes: 2 };
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function stickerImg(s, size) {
+  const px = size >= 120 ? Math.round(size * 1.17) : size >= 100 ? Math.round(size * 1.16) : size;
+  const fx = s.fx ? `<span class="fx" aria-hidden="true">${'<i></i>'.repeat(FX_N[s.fx] || 0)}</span>` : '';
+  if (s.anim) {   // v1.59: AI 영상 — 멈춤 그림을 보여 주다가 재생할 때 움직이는 그림으로 바꿈 (app.js istPlay)
+    return `<span class="ist ai" style="width:${px}px;height:${px}px" role="img" aria-label="${esc(s.label)}">`
+      + `<img src="${s.img}" data-still="${s.img}" data-anim="${s.anim}" data-ms="${s.ms}" width="${px}" height="${px}" alt="" loading="lazy" decoding="async" draggable="false"></span>`;
+  }
+  return `<span class="ist m-${s.m}${s.fx ? ` fx-${s.fx}` : ''}" style="width:${px}px;height:${px}px" role="img" aria-label="${esc(s.label)}">`
+    + `<img src="${s.img}" width="${px}" height="${px}" alt="" loading="lazy" decoding="async" draggable="false">${fx}</span>`;
 }

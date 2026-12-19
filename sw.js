@@ -1,5 +1,7 @@
 // 끼리톡 서비스 워커 — 앱 화면 캐시(오프라인에서도 열림) + 푸시 알림 수신·클릭 처리
-const CACHE = 'kkiritalk-v1.57';
+const CACHE = 'kkiritalk-v1.60';
+// v1.58: 그림 이모티콘은 버전이 바뀌어도 그대로 두는 별도 저장소 (그림이 바뀌면 이 이름의 숫자를 올림)
+const STK_CACHE = 'kkiritalk-stickers-1';
 const SHELL = [
   './',
   './index.html',
@@ -9,6 +11,7 @@ const SHELL = [
   './js/config.js',
   './js/icons.js',
   './js/stickers.js',
+  './js/stickers-img.js',         // v1.58: 그림 이모티콘 목록 (그림 파일은 쓸 때 받아 둠)
   './js/qr.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
@@ -37,7 +40,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== STK_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -53,6 +56,15 @@ self.addEventListener('fetch', (e) => {
       .then((hit) => hit || (req.mode === 'navigate' ? c.match('./index.html') : null)))
       .then((hit) => hit || fetch(req))
       .catch(() => fetch(req)));
+    return;
+  }
+
+  // v1.58: 그림 이모티콘(stickers/…) → 한 번 받으면 휴대폰에 두고 바로 씀 (안 바뀌는 그림)
+  if (url.origin === self.location.origin && url.pathname.startsWith('/stickers/')) {
+    e.respondWith(caches.open(STK_CACHE).then((c) => c.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok && !res.redirected) c.put(req, res.clone());
+      return res;
+    }))).catch(() => fetch(req)));
     return;
   }
 
