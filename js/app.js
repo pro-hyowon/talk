@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.60';
+const VERSION = '1.61';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -3827,9 +3827,9 @@ function stkHtml(id, size = 120) {
 }
 // v1.60: AI 영상 이모티콘 재생 — 멈춤 그림(.f.webp) ↔ 움직이는 그림(.a.webp)
 //   움직이는 그림은 한 번만 받아 두고(blob), 재생할 때마다 새 주소를 만들어 처음부터 다시 움직이게 함 (인터넷으로 다시 받지 않음)
-//   loops: 몇 번 움직일지 (0 = 멈출 때까지 계속). 휴대폰의 '움직임 줄이기' 설정이면 움직이지 않음
+//   loops: 몇 번 움직일지 (0 = 멈출 때까지 계속)
+//   v1.61: 윈도우의 '애니메이션 효과 끔' 설정이 켜진 PC에서도 움직이게 함 (카카오톡처럼 이모티콘은 항상 움직임)
 const IST_BLOBS = new Map();
-const istReduce = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 function istBlob(u) {
   let p = IST_BLOBS.get(u);
   if (!p) {
@@ -3846,7 +3846,7 @@ function istReset(img) {
   if (img.dataset.still && img.getAttribute('src') !== img.dataset.still) img.src = img.dataset.still;
 }
 function istPlay(root, loops = 3) {
-  if (!root || istReduce()) return;
+  if (!root) return;
   root.querySelectorAll('img[data-anim]').forEach((img) => {
     istReset(img);
     const gen = img._istGen;
@@ -3856,7 +3856,12 @@ function istPlay(root, loops = 3) {
       img._istUrl = url; img.src = url;
       const ms = Number(img.dataset.ms) || 1200;
       if (loops > 0) img._istT = setTimeout(() => { if (img._istGen === gen) istReset(img); }, ms * loops);
-    }).catch(() => {});
+    }).catch(() => {   // v1.61: 받아 두기가 안 되는 환경이면 움직이는 그림을 바로 씀
+      if (img._istGen !== gen || !img.isConnected) return;
+      img.src = img.dataset.anim;
+      const ms = Number(img.dataset.ms) || 1200;
+      if (loops > 0) img._istT = setTimeout(() => { if (img._istGen === gen) istReset(img); }, ms * loops);
+    });
   });
 }
 function istStop(root) { if (root) root.querySelectorAll('img[data-anim]').forEach(istReset); }
@@ -3894,9 +3899,45 @@ function toggleStickers(open) {
       const pick = S.room && S.room.pick; if (pick) $$('.stk', panel).forEach((b) => b.classList.toggle('on', b.dataset.id === pick));
       panel.scrollTop = 0;
     };
-    panel.innerHTML = `<div class="stk-tabs" role="tablist" aria-label="이모티콘 묶음">${tabs.map(([id, name]) => `<button type="button" class="stk-tab" role="tab" data-tab="${id}" aria-selected="false">${esc(name)}</button>`).join('')}</div>
+    panel.innerHTML = `<div class="stk-tabs-wrap"><div class="stk-tabs" role="tablist" aria-label="이모티콘 묶음">${tabs.map(([id, name]) => `<button type="button" class="stk-tab" role="tab" data-tab="${id}" aria-selected="false">${esc(name)}</button>`).join('')}</div>${IS_PC ? `<button type="button" class="stk-arr l" data-dir="-1" aria-label="앞 묶음 보기" tabindex="-1">${ic('back', 16)}</button><button type="button" class="stk-arr r" data-dir="1" aria-label="뒤 묶음 보기" tabindex="-1">${ic('back', 16)}</button>` : ''}</div>
       <div class="stk-grid" id="stkGrid" role="tabpanel"></div>`;
-    $$('.stk-tab', panel).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); showTab(b.dataset.tab); }; });
+    const tabsEl = $('.stk-tabs', panel);
+    let dragMoved = false;
+    $$('.stk-tab', panel).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); if (dragMoved) { dragMoved = false; return; } showTab(b.dataset.tab); b.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }; });
+    if (IS_PC && tabsEl) {   // v1.61: PC — 마우스 휠·끌기·양쪽 화살표로 탭 줄을 옆으로 넘김
+      const wrap = tabsEl.parentElement;
+      const syncArr = () => {
+        const max = tabsEl.scrollWidth - tabsEl.clientWidth;
+        wrap.classList.toggle('can-l', tabsEl.scrollLeft > 2);
+        wrap.classList.toggle('can-r', tabsEl.scrollLeft < max - 2);
+      };
+      tabsEl.addEventListener('scroll', syncArr, { passive: true });
+      tabsEl.addEventListener('wheel', (e) => {
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (!d || tabsEl.scrollWidth <= tabsEl.clientWidth) return;
+        e.preventDefault(); tabsEl.scrollLeft += d;
+      }, { passive: false });
+      let dx = null;
+      tabsEl.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button === 0) { dx = { x: e.clientX, l: tabsEl.scrollLeft }; dragMoved = false; } });
+      window.addEventListener('pointermove', (e) => {
+        if (!dx || !tabsEl.isConnected) return;
+        const m = e.clientX - dx.x;
+        if (Math.abs(m) > 5) { dragMoved = true; tabsEl.scrollLeft = dx.l - m; }
+      });
+      window.addEventListener('pointerup', () => { dx = null; setTimeout(() => { dragMoved = false; }, 0); });
+      $$('.stk-arr', wrap).forEach((a) => { a.onclick = (e) => { e.stopPropagation(); tabsEl.scrollBy({ left: Number(a.dataset.dir) * Math.max(160, tabsEl.clientWidth * 0.7), behavior: 'smooth' }); }; });
+      requestAnimationFrame(syncArr);
+      new ResizeObserver(syncArr).observe(tabsEl);
+      // v1.61: PC — 이모티콘 위에 마우스를 올리면 움직여서 미리 볼 수 있음
+      panel.addEventListener('pointerover', (e) => {
+        const c = e.target.closest && e.target.closest('.stk'); if (!c || e.pointerType !== 'mouse' || c.contains(e.relatedTarget)) return;
+        istPlay(c, 0);
+      });
+      panel.addEventListener('pointerout', (e) => {
+        const c = e.target.closest && e.target.closest('.stk'); if (!c || c.contains(e.relatedTarget) || c.classList.contains('on')) return;
+        istStop(c);
+      });
+    }
     showTab(cur);
     const ta = $('#msgInput'); if (ta) ta.blur();
   }

@@ -614,9 +614,6 @@ button.item:active { background: var(--soft-bg); }
 @keyframes stB-dance { 0%,100%{transform:rotate(-7deg) translateX(-2px)}25%{transform:translateY(-4px)}50%{transform:rotate(7deg) translateX(2px)}75%{transform:translateY(-4px)} }
 :is(.play, .stk.on, .stk-big) .ab-bowdeep { animation: stB-bowdeep 1.4s ease-in-out var(--n); }
 @keyframes stB-bowdeep { 0%,100%{transform:none}35%,65%{transform:translateY(4px) scale(1.04,.86)} }
-@media (prefers-reduced-motion: reduce) {
-  .sticker-svg .ab, .sticker-svg .ax, .sticker-svg .ae, .sticker-svg .jt { animation: none !important; }
-}
 .sticker-svg { overflow: visible; }
 .mw.nolast .meta-col .tm { display: none; }
 
@@ -1393,8 +1390,21 @@ html.priv-preview #msgs { filter: blur(var(--priv-blur, 18px)); }
 @keyframes istFxConf { 0%{opacity:0;transform:translateY(-60%) rotate(0)}15%{opacity:1}100%{opacity:0;transform:translateY(500%) rotate(300deg)} }
 :is(.play, .stk.on, .stk-big) .ist.fx-anger .fx i { animation: istFxAnger .6s ease-in-out 0s var(--n2) both; }
 @keyframes istFxAnger { 0%,100%{opacity:1;transform:scale(.8)}50%{opacity:1;transform:scale(1.2)} }
-@media (prefers-reduced-motion: reduce) {
-  .ist > img, .ist .fx i { animation: none !important; }
-}
+/* v1.61: 이모티콘은 윈도우·휴대폰의 '애니메이션 끔' 설정과 상관없이 움직임 (카카오톡처럼) */
 /* v1.58: PC는 창이 넓으니 이모티콘 칸을 더 많이 (휴대폰은 그대로 4칸) */
 html.pc .stk-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
+
+/* v1.61: 이모티콘 묶음 탭 — PC는 마우스 휠·끌기·양쪽 화살표로 넘김 */
+.stk-tabs-wrap { position: sticky; top: -4px; z-index: 1; margin: 0 -12px 4px; background: #fff; }
+.stk-tabs-wrap .stk-tabs { position: static; margin: 0; }
+html.pc .stk-tabs { cursor: grab; scroll-behavior: auto; }
+html.pc .stk-tabs:active { cursor: grabbing; }
+.stk-arr { position: absolute; top: 8px; width: 34px; height: 32px; border-radius: 16px; display: none; align-items: center; justify-content: center; color: var(--ink2); background: #fff; box-shadow: 0 2px 8px rgba(20,28,40,.14), 0 0 0 1px rgba(30,38,51,.06); z-index: 2; }
+.stk-arr.l { left: 6px; }
+.stk-arr.r { right: 6px; }
+.stk-arr.r svg { transform: scaleX(-1); }
+.stk-tabs-wrap.can-l .stk-arr.l, .stk-tabs-wrap.can-r .stk-arr.r { display: flex; }
+.stk-arr:hover { color: var(--ink); background: var(--soft-bg); }
+.stk-tabs-wrap.can-l::before, .stk-tabs-wrap.can-r::after { content: ''; position: absolute; top: 0; bottom: 0; width: 44px; pointer-events: none; z-index: 1; }
+.stk-tabs-wrap.can-l::before { left: 0; background: linear-gradient(90deg, #fff 45%, rgba(255,255,255,0)); }
+.stk-tabs-wrap.can-r::after { right: 0; background: linear-gradient(270deg, #fff 45%, rgba(255,255,255,0)); }
