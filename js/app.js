@@ -6,7 +6,7 @@ import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 
-const VERSION = '1.61';
+const VERSION = '1.62';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -2420,6 +2420,30 @@ function leaveApp() {
   if (WIN_ROOM) { try { window.close(); } catch { /* 없음 */ } }   // v1.46: 로그아웃됨 → PC 대화방 창은 닫음
 }
 
+// v1.62: 플레이 비공개 테스트 기간 — 안드로이드 휴대폰에서 웹(인터넷 창·홈 화면 웹앱)으로 들어온 사람에게
+//   "플레이에서 받은 끼리톡 앱으로 접속해 주세요" 안내 (플레이 앱 안·아이폰·PC에서는 안 보임)
+//   테스트가 끝나면 PLAY_TEST.until 날짜를 지난 날로 바꾸거나 on: false 로 끄면 됨. [닫기]를 누르면 그날 하루는 안 보임
+const PLAY_TEST = { on: true, until: '2027-02-28', join: 'https://play.google.com/apps/testing/com.kkiritalk.app' };
+const PLAY_BAR_KEY = 'kkiri-playbar-closed';
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function playBarWanted() {
+  if (!PLAY_TEST.on || IN_APP) return false;
+  const k = phoneKind(); if (k !== 'android' && k !== 'samsung') return false;
+  if (new Date() > new Date(`${PLAY_TEST.until}T23:59:59+09:00`)) return false;
+  return lsGet(PLAY_BAR_KEY) !== todayKey();
+}
+function playBarHtml() {
+  if (!playBarWanted()) return '';
+  return `<div class="play-bar" id="playBar" role="region" aria-label="플레이 앱 안내">
+      <div class="pb-tx"><b>플레이 앱으로 접속해 주세요</b><span>지금은 웹으로 보고 있어요. 테스트 기간에는 플레이 스토어에서 받은 끼리톡 앱으로 대화해 주세요.</span></div>
+      <div class="pb-btns"><a class="mini-btn pb-go" href="${PLAY_TEST.join}" target="_blank" rel="noopener" data-pb="go">플레이 앱 받기</a><button class="ibtn sm" data-pb="close" aria-label="오늘은 그만 보기">${ic('x', 18)}</button></div>
+    </div>`;
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest && e.target.closest('[data-pb]'); if (!t) return;
+  if (t.dataset.pb === 'close') { lsSet(PLAY_BAR_KEY, todayKey()); const b = $('#playBar'); if (b) b.remove(); toast('오늘은 더 안 보여 드릴게요'); }
+});
+
 function buildShell() {
   const tabs = [['friends', '친구', 'user'], ['chats', '채팅', 'chat'], ['ads', '광고', 'gift'], ['more', '더보기', 'more']];
   app.innerHTML = `
@@ -2427,6 +2451,7 @@ function buildShell() {
     <div class="top" id="mainHeader"></div>
     <div class="scroll" id="mainBody"></div>
     <div class="idx-bar" id="idxBar" hidden aria-label="이름 색인"></div>
+    ${playBarHtml()}
     <nav class="tabbar">${tabs.map(([k, l, i]) => `<button data-act="tab" data-tab="${k}" aria-label="${l}"><span class="pill">${ic(i, 24)}${k === 'chats' ? '<span class="tab-badge" id="chatBadge"></span>' : k === 'friends' ? '<span class="tab-badge" id="friendBadge"></span>' : ''}</span><span class="lbl">${l}</span></button>`).join('')}</nav>
   </div>
   <div id="admin" class="screen admin" hidden></div>

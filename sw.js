@@ -1,5 +1,5 @@
 // 끼리톡 서비스 워커 — 앱 화면 캐시(오프라인에서도 열림) + 푸시 알림 수신·클릭 처리
-const CACHE = 'kkiritalk-v1.61';
+const CACHE = 'kkiritalk-v1.62';
 // v1.58: 그림 이모티콘은 버전이 바뀌어도 그대로 두는 별도 저장소 (그림이 바뀌면 이 이름의 숫자를 올림)
 const STK_CACHE = 'kkiritalk-stickers-1';
 const SHELL = [

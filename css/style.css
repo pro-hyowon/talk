@@ -1408,3 +1408,11 @@ html.pc .stk-tabs:active { cursor: grabbing; }
 .stk-tabs-wrap.can-l::before, .stk-tabs-wrap.can-r::after { content: ''; position: absolute; top: 0; bottom: 0; width: 44px; pointer-events: none; z-index: 1; }
 .stk-tabs-wrap.can-l::before { left: 0; background: linear-gradient(90deg, #fff 45%, rgba(255,255,255,0)); }
 .stk-tabs-wrap.can-r::after { right: 0; background: linear-gradient(270deg, #fff 45%, rgba(255,255,255,0)); }
+
+/* v1.62: 플레이 비공개 테스트 안내 (안드로이드 웹 접속자에게만) */
+.play-bar { flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 10px 10px 14px; background: #EAFBF5; border-top: 1px solid #C9F0E2; }
+.play-bar .pb-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.play-bar .pb-tx b { font-size: calc(14px * var(--fs, 1)); color: var(--ink); }
+.play-bar .pb-tx span { font-size: calc(12.5px * var(--fs, 1)); line-height: 1.45; color: var(--ink2); }
+.play-bar .pb-btns { flex: none; display: flex; align-items: center; gap: 2px; }
+.play-bar .pb-go { display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap; }
