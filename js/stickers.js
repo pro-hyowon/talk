@@ -515,3 +515,6 @@ function stickerImg(s, size) {
   return `<span class="ist m-${s.m}${s.fx ? ` fx-${s.fx}` : ''}" style="width:${px}px;height:${px}px" role="img" aria-label="${esc(s.label)}">`
     + `<img src="${s.img}" width="${px}" height="${px}" alt="" loading="lazy" decoding="async" draggable="false">${fx}</span>`;
 }
+
+// v1.63: 기념일 배경 그림(js/season.js)에서 같은 톡이 모양을 쓰도록 내보냄
+export const TOKI = { BODY, E, M, B, cheeks, heart, spark, MINT, MINT_D, INK, PINK, LEMON, SKY, BLUSH };
