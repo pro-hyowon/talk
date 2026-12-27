@@ -5,8 +5,9 @@ import { CONFIG } from './config.js';
 import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
+import { holidayToday, holidayName, decoSvg, HOLIDAYS, startFx, stopFx, weatherKind, weatherLabel, fetchWeatherCode, REGIONS, roundCoord } from './season.js';   // v1.63
 
-const VERSION = '1.62';
+const VERSION = '1.63';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -363,7 +364,7 @@ window.addEventListener('popstate', (e) => {
   if (leaveAfterSkip) { leaveAfterSkip = false; try { history.back(); } catch { /* 없음 */ } }
 });
 
-function openSheet({ title = '', body = '', bare = false, closeOnly = false, onMount }) {
+function openSheet({ title = '', body = '', bare = false, closeOnly = false, onMount, onClose }) {
   const layer = $('#layer') || app;
   const back = document.createElement('div');
   back.className = 'sheet-back';
@@ -372,7 +373,8 @@ function openSheet({ title = '', body = '', bare = false, closeOnly = false, onM
     : `<div class="sheet-head"><h3>${esc(title)}</h3><button class="ibtn" data-close aria-label="닫기">${ic('x', 22)}</button></div>`;
   back.innerHTML = `<div class="sheet-dim" data-close></div><div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="handle"></div>${head}${body}</div>`;
   let ovId = 0;
-  const close = (fromPop) => { back.remove(); document.removeEventListener('keydown', onKey); if (fromPop !== true) ovDone(ovId); };
+  let closed = false;
+  const close = (fromPop) => { if (closed) return; closed = true; back.remove(); document.removeEventListener('keydown', onKey); if (fromPop !== true) ovDone(ovId); if (onClose) { try { onClose(); } catch { /* 없음 */ } } };   // v1.63: onClose
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   back.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) close(); });
   document.addEventListener('keydown', onKey);
@@ -2420,6 +2422,187 @@ function leaveApp() {
   if (WIN_ROOM) { try { window.close(); } catch { /* 없음 */ } }   // v1.46: 로그아웃됨 → PC 대화방 창은 닫음
 }
 
+// ---------------------------------------------------------------------
+// v1.63: 채팅방 꾸미기 — 날씨에 따라 눈·비, 기념일에는 톡이 그림 배경
+//   날씨를 켜면(처음 한 번 묻고, 더보기 → 화면 → 채팅방 꾸미기에서 바꿈) 휴대폰 위치(약 10km 단위) 또는 고른 지역으로
+//   Open-Meteo에서 지금 날씨만 받음. 위치·날씨는 이 기기에만 저장(위치 6시간, 날씨 30분)하고 서버로 보내지 않음
+// ---------------------------------------------------------------------
+const WX_KEY = 'kkiri-wx';          // 'on' | 'off' | 없음(아직 안 물어봄)
+const WX_SRC = 'kkiri-wx-src';      // 'gps' | 지역 이름(REGIONS)
+const WX_LOC = 'kkiri-wx-loc';      // {lat, lon, t} (반올림한 좌표)
+const WX_CACHE = 'kkiri-wx-cache';  // {at, code, t}
+const DECO_OFF = 'kkiri-deco-off';  // '1' 이면 기념일 배경 끔
+const DECO = { token: 0, geoFail: false, asked: false };
+const wxOn = () => lsGet(WX_KEY) === 'on';
+const decoOn = () => lsGet(DECO_OFF) !== '1';
+const wxSrc = () => lsGet(WX_SRC) || 'gps';
+const wxSrcLabel = () => (wxSrc() === 'gps' ? '내 위치' : ((REGIONS.find((r) => r[0] === wxSrc()) || REGIONS[0])[1]));
+const jget = (k) => { try { return JSON.parse(lsGet(k) || 'null'); } catch { return null; } };
+function decoSub() {
+  const h = holidayToday();
+  return `날씨 ${wxOn() ? `켜짐(${wxSrcLabel()})` : '꺼짐'} · 기념일 배경 ${decoOn() ? (h ? `오늘은 ${holidayName(h)}` : '켜짐') : '꺼짐'}`;
+}
+function geoOnce() {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) { reject(new Error('no geolocation')); return; }
+    navigator.geolocation.getCurrentPosition((p) => resolve(p.coords), reject, { enableHighAccuracy: false, timeout: 10000, maximumAge: 6 * 3600e3 });
+  });
+}
+async function wxLocation(ask = false) {
+  if (wxSrc() !== 'gps') { const r = REGIONS.find((x) => x[0] === wxSrc()) || REGIONS[0]; return [r[2], r[3]]; }
+  const saved = jget(WX_LOC);
+  if (saved && Date.now() - saved.t < 6 * 3600e3 && !ask) return [saved.lat, saved.lon];
+  try {
+    const c = await geoOnce();
+    const [lat, lon] = roundCoord(c.latitude, c.longitude);
+    lsSet(WX_LOC, JSON.stringify({ lat, lon, t: Date.now() })); DECO.geoFail = false;
+    return [lat, lon];
+  } catch {
+    DECO.geoFail = true;
+    return saved ? [saved.lat, saved.lon] : null;
+  }
+}
+async function currentWeather(ask = false) {
+  if (!wxOn()) return null;
+  const loc = await wxLocation(ask); if (!loc) return null;
+  const at = loc.join(',');
+  const c = jget(WX_CACHE);
+  if (c && c.at === at && Date.now() - c.t < 30 * 60e3) return { kind: weatherKind(c.code), code: c.code };
+  const code = await fetchWeatherCode(loc[0], loc[1]);
+  lsSet(WX_CACHE, JSON.stringify({ at, code, t: Date.now() }));
+  return { kind: weatherKind(code), code };
+}
+function decoHtml(hol) { return hol ? `<div class="room-deco" data-hol="${hol}"><div class="rd-art">${decoSvg(hol)}</div></div>` : ''; }
+async function applyRoomDeco() {
+  const wrap = $('#room .msgs-wrap'); if (!wrap) return;
+  const tok = ++DECO.token;
+  wrap.querySelectorAll('.room-deco').forEach((x) => x.remove());
+  stopFx();
+  const hol = decoOn() ? holidayToday() : null;
+  if (hol) wrap.insertAdjacentHTML('afterbegin', decoHtml(hol));
+  if (lsGet(WX_KEY) == null && !DECO.asked && !WIN_ROOM_LOCKED()) { DECO.asked = true; setTimeout(() => { const typing = document.activeElement && document.activeElement.id === 'msgInput' && document.activeElement.value; if (S.room && tok === DECO.token && !$('.sheet-back') && !$('#privPop') && !$('#stkPreview:not([hidden])') && !typing) showWxIntro(); }, 1200); }   // 다른 창을 쓰는 중이거나 글을 쓰는 중이면 이번엔 묻지 않음
+  const w = await currentWeather().catch(() => null);
+  if (tok !== DECO.token || !S.room) return;
+  const now = $('#room .msgs-wrap');
+  if (w && w.kind && now) startFx(now, w.kind);
+}
+const WIN_ROOM_LOCKED = () => !!$('#lockScr');
+// 처음 대화방에 들어왔을 때 한 번만 물어봄
+function showWxIntro() {
+  openSheet({
+    title: '채팅방에 눈·비가 내려요',
+    body: `<p class="sheet-desc" style="margin-top:0">눈이나 비가 오는 날에는 대화방에도 눈·비가 내리게 할까요?</p>
+      <p class="sheet-desc">날씨를 알기 위해 ${DEV_WORD} 위치를 <b>약 10km 단위로 줄여</b> 날씨 서비스(Open-Meteo)에 보내요. 위치는 이 ${DEV_WORD}에만 잠깐 저장하고 ${esc(APP)} 서버로는 보내지 않아요.</p>
+      <button class="btn" data-wx="gps">${ic('check', 20)}내 위치로 켜기</button>
+      <button class="btn line" data-wx="pick" style="margin-top:8px">지역을 직접 고를게요</button>
+      <button class="btn text" data-wx="no" style="margin-top:4px">나중에 할게요</button>
+      <p class="sheet-desc" style="margin-top:10px">나중에 <b>더보기 → 채팅방 꾸미기</b>에서 언제든 바꿀 수 있어요.</p>`,
+    onMount(sheet, close) {
+      sheet.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-wx]'); if (!b) return;
+        if (b.dataset.wx === 'no') { lsSet(WX_KEY, 'off'); close(); return; }
+        if (b.dataset.wx === 'pick') { close(); showWxRegion(true); return; }
+        lsSet(WX_KEY, 'on'); lsSet(WX_SRC, 'gps'); close();
+        const loc = await wxLocation(true);
+        if (!loc) { toast('위치를 알 수 없어서 지역을 골라 주세요'); showWxRegion(true); return; }
+        toast('날씨 효과를 켰어요'); if (S.room) applyRoomDeco();
+      });
+    },
+    onClose() { if (lsGet(WX_KEY) == null) lsSet(WX_KEY, 'off'); },
+  });
+}
+// 지역 고르기 (내 위치 포함)
+function showWxRegion(turnOn = false) {
+  const cur = wxSrc();
+  const rows = [['gps', `내 위치 (${DEV_WORD} 위치)`]].concat(REGIONS.map((r) => [r[0], r[1]]));
+  openSheet({
+    title: '날씨 지역',
+    body: `<p class="sheet-desc" style="margin-top:0">어느 곳의 날씨로 눈·비를 내릴지 골라요.</p>
+      <div class="card snd-list wx-regions" role="radiogroup" aria-label="날씨 지역">${rows.map(([k, l]) => `<button class="snd-row ${cur === k ? 'on' : ''}" data-reg="${k}" role="radio" aria-checked="${cur === k}"><span>${esc(l)}</span><span class="ck">${ic('check', 16)}</span></button>`).join('')}</div>
+      <button class="btn" data-close style="margin-top:6px">확인</button>`,
+    onMount(sheet) {
+      sheet.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-reg]'); if (!b) return;
+        const k = b.dataset.reg;
+        $$('[data-reg]', sheet).forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+        lsSet(WX_SRC, k); lsSet(WX_CACHE, null);
+        if (turnOn || !wxOn()) lsSet(WX_KEY, 'on');
+        if (k === 'gps') {
+          const loc = await wxLocation(true);
+          if (!loc) { toast('위치를 알 수 없어요. 휴대폰 위치 권한을 켜거나 지역을 골라 주세요', { error: true }); return; }
+        }
+        refreshDecoUi();
+      });
+    },
+    onClose() { refreshDecoUi(); if (S.room) applyRoomDeco(); },
+  });
+}
+function refreshDecoUi() {
+  if (S.tab === 'more' && !S.room) renderMain();
+  const sh = $('#decoSheet'); if (sh) sh.dispatchEvent(new CustomEvent('deco-refresh'));
+}
+// 더보기 → 채팅방 꾸미기
+function showDecoSettings() {
+  const today = holidayToday();
+  const chips = [['snow', '눈'], ['rain', '비'], ['storm', '천둥번개']].map(([k, l]) => `<button class="chip" data-pv="wx:${k}">${l}</button>`).join('')
+    + HOLIDAYS.map(([k, l]) => `<button class="chip" data-pv="hol:${k}">${esc(l)}</button>`).join('');
+  openSheet({
+    title: '채팅방 꾸미기',
+    body: `<div id="decoSheet">
+      <div class="card snd-list">
+        <div class="snd-row vib"><span>날씨에 따라 눈·비 내리기<small class="wx-now" id="wxNow"></small></span><button class="switch ${wxOn() ? 'on' : ''}" data-x="wx" role="switch" aria-checked="${wxOn()}" aria-label="날씨 효과"></button></div>
+        <button class="snd-row" data-x="region"><span>날씨 지역<small id="wxSrcLbl">${esc(wxSrcLabel())}</small></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+        <div class="snd-row vib"><span>기념일 배경<small>${today ? `오늘은 ${esc(holidayName(today))}이에요` : '크리스마스·새해·설날·추석 등'}</small></span><button class="switch ${decoOn() ? 'on' : ''}" data-x="deco" role="switch" aria-checked="${decoOn()}" aria-label="기념일 배경"></button></div>
+      </div>
+      <div class="card-head" style="margin:14px 2px 6px">미리 보기</div>
+      <div class="deco-demo" id="decoDemo"><div class="dd-msgs"><div class="dd-b l">오늘 날씨 어때?</div><div class="dd-b r">눈 온대! ☃️</div><div class="dd-b l">와 신난다</div></div></div>
+      <div class="chips deco-chips">${chips}</div>
+      <p class="sheet-desc">날씨를 켜면 ${DEV_WORD} 위치를 약 10km 단위로 줄여 날씨 서비스(Open-Meteo)에 보내 지금 날씨만 받아와요. 위치는 이 ${DEV_WORD}에만 잠깐 저장해요.</p>
+      <button class="btn" data-close style="margin-top:6px">확인</button></div>`,
+    onMount(sheet) {
+      const demo = $('#decoDemo', sheet);
+      const showNow = async () => {
+        const el = $('#wxNow', sheet); if (!el) return;
+        $('#wxSrcLbl', sheet).textContent = wxSrcLabel();
+        if (!wxOn()) { el.textContent = '꺼짐'; return; }
+        el.textContent = '날씨 확인 중…';
+        const w = await currentWeather().catch(() => null);
+        if (!el.isConnected) return;
+        el.textContent = w ? `지금 ${wxSrcLabel()} 날씨: ${weatherLabel(w.kind)}` : (DECO.geoFail ? '위치를 알 수 없어요 · 지역을 골라 주세요' : '날씨를 불러오지 못했어요');
+      };
+      const preview = (v) => {
+        stopFx(); demo.querySelectorAll('.room-deco').forEach((x) => x.remove());
+        $$('[data-pv]', sheet).forEach((c) => c.classList.toggle('on', c.dataset.pv === v));
+        if (!v) return;
+        const [t, k] = v.split(':');
+        if (t === 'wx') startFx(demo, k); else demo.insertAdjacentHTML('afterbegin', decoHtml(k));
+      };
+      preview(today ? `hol:${today}` : 'wx:snow');
+      showNow();
+      $('#decoSheet', sheet).addEventListener('deco-refresh', showNow);
+      sheet.addEventListener('click', async (e) => {
+        const pv = e.target.closest('[data-pv]'); if (pv) { preview(pv.dataset.pv); return; }
+        const sw = e.target.closest('[data-x]'); if (!sw) return;
+        if (sw.dataset.x === 'region') { showWxRegion(); return; }
+        if (sw.dataset.x === 'deco') {
+          const on = !decoOn(); lsSet(DECO_OFF, on ? null : '1');
+          sw.classList.toggle('on', on); sw.setAttribute('aria-checked', String(on)); refreshDecoUi(); return;
+        }
+        if (sw.dataset.x === 'wx') {
+          const on = !wxOn(); lsSet(WX_KEY, on ? 'on' : 'off');
+          sw.classList.toggle('on', on); sw.setAttribute('aria-checked', String(on));
+          if (on && wxSrc() === 'gps') {
+            const loc = await wxLocation(true);
+            if (!loc) { toast('위치를 알 수 없어서 지역을 골라 주세요'); showWxRegion(); }
+          }
+          showNow(); refreshDecoUi();
+        }
+      });
+    },
+  });
+  const sh = $('#decoSheet'); if (sh) onSheetGone(sh.closest('.sheet'), () => { stopFx(); if (S.room) applyRoomDeco(); });
+}
+
 // v1.62: 플레이 비공개 테스트 기간 — 안드로이드 휴대폰에서 웹(인터넷 창·홈 화면 웹앱)으로 들어온 사람에게
 //   "플레이에서 받은 끼리톡 앱으로 접속해 주세요" 안내 (플레이 앱 안·아이폰·PC에서는 안 보임)
 //   테스트가 끝나면 PLAY_TEST.until 날짜를 지난 날로 바꾸거나 on: false 로 끄면 됨. [닫기]를 누르면 그날 하루는 안 보임
@@ -2908,6 +3091,7 @@ function renderMore(head, body) {
       <div class="card-head">화면</div>
       <button class="item" data-act="fsize"><span class="tile lav">${ic('search', 19)}</span><span class="label">글자 크기<span class="sub">${esc((FSIZES.find((x) => x[0] === fsizePref()) || FSIZE_M)[1])}${fsizePref() === 'm' ? ' (기본)' : ''}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
       <button class="item" data-act="font"><span class="tile lav">${ic('pencil', 19)}</span><span class="label">글씨체<span class="sub">${fontPref() === 'system' ? `${DEV_WORD} 글씨체` : '기본'}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
+      <button class="item" data-act="deco"><span class="tile sky">${ic('gift', 19)}</span><span class="label">채팅방 꾸미기<span class="sub">${esc(decoSub())}</span></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
     </div>
     ${deviceCardHtml()}
     <div class="card">
@@ -3057,6 +3241,7 @@ async function openRoom(id) {
       <input type="file" id="fileInput" multiple hidden>
     </div>`;
   wireComposer();
+  applyRoomDeco();   // v1.63: 기념일 배경·눈비
 
   try {
     const listed = S.rooms.find((x) => x.room_id === id);   // v1.40: 공지방이면 지운 공지는 빼고 받음
@@ -3102,6 +3287,7 @@ function setupNoticeComposer() {
 
 function closeRoom() {
   closePrivPop();   // v1.57
+  stopFx(); DECO.token++;   // v1.63
   S.roomToken++;
   if (S.room) stopWatchReads(S.room);
   if (S.room && S.room.ro) { S.room.ro.disconnect(); S.room.ro = null; }
@@ -7324,6 +7510,7 @@ app.addEventListener('click', async (e) => {
     case 'notif-display': showDisplaySettings(); break;   // v1.39
     case 'font': showFontSettings(); break;   // v1.43
     case 'fsize': showFontSizeSettings(); break;   // v1.44
+    case 'deco': showDecoSettings(); break;   // v1.63
     case 'auto-lock': showLockSettings(); break;   // v1.46
     case 'privacy': showPrivacySettings(); break;   // v1.52
     case 'admin-purge-msgs': {   // v1.21
