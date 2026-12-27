@@ -7,7 +7,7 @@ import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
 import { holidayToday, holidayName, decoSvg, HOLIDAYS, startFx, stopFx, weatherKind, weatherLabel, fetchWeatherCode, REGIONS, roundCoord } from './season.js';   // v1.63
 
-const VERSION = '1.63';
+const VERSION = '1.64';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -2544,8 +2544,6 @@ function refreshDecoUi() {
 // 더보기 → 채팅방 꾸미기
 function showDecoSettings() {
   const today = holidayToday();
-  const chips = [['snow', '눈'], ['rain', '비'], ['storm', '천둥번개']].map(([k, l]) => `<button class="chip" data-pv="wx:${k}">${l}</button>`).join('')
-    + HOLIDAYS.map(([k, l]) => `<button class="chip" data-pv="hol:${k}">${esc(l)}</button>`).join('');
   openSheet({
     title: '채팅방 꾸미기',
     body: `<div id="decoSheet">
@@ -2554,13 +2552,9 @@ function showDecoSettings() {
         <button class="snd-row" data-x="region"><span>날씨 지역<small id="wxSrcLbl">${esc(wxSrcLabel())}</small></span>${ic('chev', 18, 'color:#A3ABB6;flex:none')}</button>
         <div class="snd-row vib"><span>기념일 배경<small>${today ? `오늘은 ${esc(holidayName(today))}이에요` : '크리스마스·새해·설날·추석 등'}</small></span><button class="switch ${decoOn() ? 'on' : ''}" data-x="deco" role="switch" aria-checked="${decoOn()}" aria-label="기념일 배경"></button></div>
       </div>
-      <div class="card-head" style="margin:14px 2px 6px">미리 보기</div>
-      <div class="deco-demo" id="decoDemo"><div class="dd-msgs"><div class="dd-b l">오늘 날씨 어때?</div><div class="dd-b r">눈 온대! ☃️</div><div class="dd-b l">와 신난다</div></div></div>
-      <div class="chips deco-chips">${chips}</div>
-      <p class="sheet-desc">날씨를 켜면 ${DEV_WORD} 위치를 약 10km 단위로 줄여 날씨 서비스(Open-Meteo)에 보내 지금 날씨만 받아와요. 위치는 이 ${DEV_WORD}에만 잠깐 저장해요.</p>
+      <p class="sheet-desc" style="margin-top:12px">날씨를 켜면 ${DEV_WORD} 위치를 약 10km 단위로 줄여 날씨 서비스(Open-Meteo)에 보내 지금 날씨만 받아와요. 위치는 이 ${DEV_WORD}에만 잠깐 저장해요.</p>
       <button class="btn" data-close style="margin-top:6px">확인</button></div>`,
     onMount(sheet) {
-      const demo = $('#decoDemo', sheet);
       const showNow = async () => {
         const el = $('#wxNow', sheet); if (!el) return;
         $('#wxSrcLbl', sheet).textContent = wxSrcLabel();
@@ -2570,18 +2564,9 @@ function showDecoSettings() {
         if (!el.isConnected) return;
         el.textContent = w ? `지금 ${wxSrcLabel()} 날씨: ${weatherLabel(w.kind)}` : (DECO.geoFail ? '위치를 알 수 없어요 · 지역을 골라 주세요' : '날씨를 불러오지 못했어요');
       };
-      const preview = (v) => {
-        stopFx(); demo.querySelectorAll('.room-deco').forEach((x) => x.remove());
-        $$('[data-pv]', sheet).forEach((c) => c.classList.toggle('on', c.dataset.pv === v));
-        if (!v) return;
-        const [t, k] = v.split(':');
-        if (t === 'wx') startFx(demo, k); else demo.insertAdjacentHTML('afterbegin', decoHtml(k));
-      };
-      preview(today ? `hol:${today}` : 'wx:snow');
       showNow();
       $('#decoSheet', sheet).addEventListener('deco-refresh', showNow);
       sheet.addEventListener('click', async (e) => {
-        const pv = e.target.closest('[data-pv]'); if (pv) { preview(pv.dataset.pv); return; }
         const sw = e.target.closest('[data-x]'); if (!sw) return;
         if (sw.dataset.x === 'region') { showWxRegion(); return; }
         if (sw.dataset.x === 'deco') {
@@ -2600,7 +2585,7 @@ function showDecoSettings() {
       });
     },
   });
-  const sh = $('#decoSheet'); if (sh) onSheetGone(sh.closest('.sheet'), () => { stopFx(); if (S.room) applyRoomDeco(); });
+  const sh = $('#decoSheet'); if (sh) onSheetGone(sh.closest('.sheet'), () => { if (S.room) applyRoomDeco(); });
 }
 
 // v1.62: 플레이 비공개 테스트 기간 — 안드로이드 휴대폰에서 웹(인터넷 창·홈 화면 웹앱)으로 들어온 사람에게
