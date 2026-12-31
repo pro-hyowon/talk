@@ -104,6 +104,8 @@ SUPABASE_ANON_KEY: 'sb_publishable_xxxxxxxx',
 
 ## 이전 버전에서 업그레이드할 때
 
+**v1.65 (날씨 눈·비 더 정확하게)** — 파일만 올리면 돼요(SQL·send-push 배포 필요 없어요). 날씨 코드가 '흐림'이어도 눈이 내리고 있으면(적설·강수량·기온, 지난 1시간 포함) 눈을 내리고, 한국을 촘촘히 보는 5km 모델도 함께 확인해요. 대화방을 켜 둔 채로 날씨가 바뀌면 15분마다·앱으로 돌아올 때 따라 바뀌어요. 날씨 지역에 경기 서부(시흥·안산·부천)·북부·동부를 추가했어요. 바뀐 파일: js/season.js, js/app.js, sw.js, README.md.
+
 **v1.64 (채팅방 꾸미기 화면 정리)** — 파일만 올리면 돼요(SQL·send-push 배포 필요 없어요). 더보기 → 채팅방 꾸미기에서 '미리 보기' 상자와 눈·비·기념일 버튼을 뺐어요. 켜기·끄기, 날씨 지역, 위치 안내 문구는 그대로예요. 바뀐 파일: js/app.js, css/style.css, sw.js, README.md.
 
 **v1.63 (채팅방 꾸미기 — 날씨 눈·비, 기념일 배경)** — 파일만 올리면 돼요(SQL·send-push 배포 필요 없어요). 새 파일: js/season.js. 바뀐 파일: js/app.js, js/stickers.js, css/style.css, sw.js, index.html, privacy.html, README.md.

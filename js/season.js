@@ -140,21 +140,53 @@ export const weatherLabel = (k) => ({ snow: '눈', rain: '비', storm: '천둥�
 export const REGIONS = [
   ['seoul', '서울', 37.57, 126.98], ['busan', '부산', 35.18, 129.08], ['daegu', '대구', 35.87, 128.6], ['incheon', '인천', 37.46, 126.71],
   ['gwangju', '광주', 35.16, 126.85], ['daejeon', '대전', 36.35, 127.38], ['ulsan', '울산', 35.54, 129.31], ['sejong', '세종', 36.48, 127.29],
-  ['gyeonggi', '경기(수원)', 37.27, 127.01], ['gangwon', '강원(춘천)', 37.88, 127.73], ['chungbuk', '충북(청주)', 36.64, 127.49], ['chungnam', '충남(홍성)', 36.6, 126.66],
+  ['gyeonggi', '경기 남부(수원·화성)', 37.27, 127.01], ['gyeonggi_w', '경기 서부(시흥·안산·부천)', 37.38, 126.8], ['gyeonggi_n', '경기 북부(의정부·고양)', 37.71, 126.95], ['gyeonggi_e', '경기 동부(성남·용인)', 37.39, 127.15], ['gangwon', '강원(춘천)', 37.88, 127.73], ['chungbuk', '충북(청주)', 36.64, 127.49], ['chungnam', '충남(홍성)', 36.6, 126.66],
   ['jeonbuk', '전북(전주)', 35.82, 127.15], ['jeonnam', '전남(무안)', 34.82, 126.46], ['gyeongbuk', '경북(안동)', 36.57, 128.73], ['gyeongnam', '경남(창원)', 35.23, 128.68],
   ['jeju', '제주', 33.5, 126.53],
 ];
 const round1 = (v) => Math.round(v * 10) / 10;   // 약 10km 단위
 export const roundCoord = (lat, lon) => [round1(lat), round1(lon)];
-export async function fetchWeatherCode(lat, lon, { signal } = {}) {
-  const [a, b] = roundCoord(lat, lon);
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${a}&longitude=${b}&current=weather_code&timezone=Asia%2FSeoul`;
+// 날씨 받아오기 → 'snow' | 'rain' | 'storm' | null
+//   v1.65: 날씨 코드만 보면 약한 눈(흐림으로 나오는 경우)을 놓쳐서, 강수량·적설량·기온과 지난 1시간 값도 함께 봄.
+//   한국 지역을 더 촘촘히 보는 일본 기상청 5km 모델(jma_seamless)도 같이 물어보고, 하나라도 눈·비면 내림. 실패하면 기본 모델만 다시 물어봄
+const WX_VARS = 'weather_code,precipitation,rain,showers,snowfall,temperature_2m';
+export function wxKindFromData(j) {
+  if (!j) return null;
+  const codes = []; let snow = 0, wet = 0, temp = null, seen = false;
+  const take = (name, v) => {
+    if (v == null || !Number.isFinite(Number(v))) return;
+    const x = Number(v); seen = true;
+    if (name.startsWith('weather_code')) codes.push(x);
+    else if (name.startsWith('snowfall')) snow = Math.max(snow, x);
+    else if (name.startsWith('precipitation') || name.startsWith('rain') || name.startsWith('showers')) wet = Math.max(wet, x);
+    else if (name.startsWith('temperature_2m')) temp = temp == null ? x : Math.min(temp, x);
+  };
+  for (const [k, v] of Object.entries(j.current || {})) take(k, v);
+  for (const [k, arr] of Object.entries(j.hourly || {})) if (Array.isArray(arr) && k !== 'time') arr.forEach((v) => take(k, v));
+  if (!seen) throw new Error('weather: no data');
+  const kinds = codes.map(weatherKind);
+  if (kinds.includes('storm')) return 'storm';
+  if (kinds.includes('snow') || snow > 0) return 'snow';
+  if (kinds.includes('rain')) return temp != null && temp <= 0.5 ? 'snow' : 'rain';
+  if (wet > 0) return temp != null && temp <= 1 ? 'snow' : 'rain';
+  return null;
+}
+async function wxGet(url, signal) {
   const r = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
   if (!r.ok) throw new Error('weather ' + r.status);
-  const j = await r.json();
-  const code = j && j.current ? j.current.weather_code : null;
-  if (code == null) throw new Error('weather: no code');
-  return Number(code);
+  return r.json();
+}
+export async function fetchWeatherKind(lat, lon, { signal } = {}) {
+  const [a, b] = roundCoord(lat, lon);
+  const base = `https://api.open-meteo.com/v1/forecast?latitude=${a}&longitude=${b}&current=${WX_VARS}&hourly=${WX_VARS}&past_hours=1&forecast_hours=1&timezone=Asia%2FSeoul`;
+  try { return wxKindFromData(await wxGet(base + '&models=best_match,jma_seamless', signal)); }
+  catch (e) { if (e && e.name === 'AbortError') throw e; }
+  return wxKindFromData(await wxGet(base, signal));
+}
+// (예전 이름 — 호환용)
+export async function fetchWeatherCode(lat, lon, opt) {
+  const k = await fetchWeatherKind(lat, lon, opt);
+  return k === 'snow' ? 71 : k === 'storm' ? 95 : k === 'rain' ? 61 : 3;
 }
 
 // ---------- 눈·비 효과 (그림판 하나, 화면 위에 겹쳐 그림 — 눌러도 아래로 통과) ----------
