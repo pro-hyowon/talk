@@ -5,9 +5,9 @@ import { CONFIG } from './config.js';
 import { SPRITE } from './icons.js';
 import { STICKERS, STICKER_PACKS, stickerSvg } from './stickers.js';
 import { qrSvg } from './qr.js';
-import { holidayToday, holidayName, decoSvg, HOLIDAYS, startFx, stopFx, weatherKind, weatherLabel, fetchWeatherCode, REGIONS, roundCoord } from './season.js';   // v1.63
+import { holidayToday, holidayName, decoSvg, HOLIDAYS, startFx, stopFx, weatherKind, weatherLabel, fetchWeatherKind, fxKind, REGIONS, roundCoord } from './season.js';   // v1.63
 
-const VERSION = '1.64';
+const VERSION = '1.65';
 const READ_LIVE_MAX = 20;   // 이 인원 이하 방은 읽음 표시를 실시간으로, 넘으면 5초마다 확인 (schema.sql 과 같은 값)
 // v1.17: 앱 이름이 끼리톡으로 바뀜 — 설정 파일에 예전 이름(미니톡)이 그대로 있으면 새 이름으로 표시
 const APP = !CONFIG.APP_NAME || CONFIG.APP_NAME === '\uBBF8\uB2C8\uD1A1' ? '끼리톡' : CONFIG.APP_NAME;
@@ -2430,7 +2430,8 @@ function leaveApp() {
 const WX_KEY = 'kkiri-wx';          // 'on' | 'off' | 없음(아직 안 물어봄)
 const WX_SRC = 'kkiri-wx-src';      // 'gps' | 지역 이름(REGIONS)
 const WX_LOC = 'kkiri-wx-loc';      // {lat, lon, t} (반올림한 좌표)
-const WX_CACHE = 'kkiri-wx-cache';  // {at, code, t}
+const WX_CACHE = 'kkiri-wx-cache';  // {at, kind, t, v:2}
+const WX_TTL = 15 * 60e3;           // v1.65: 날씨는 15분마다 새로 확인
 const DECO_OFF = 'kkiri-deco-off';  // '1' 이면 기념일 배경 끔
 const DECO = { token: 0, geoFail: false, asked: false };
 const wxOn = () => lsGet(WX_KEY) === 'on';
@@ -2467,11 +2468,23 @@ async function currentWeather(ask = false) {
   const loc = await wxLocation(ask); if (!loc) return null;
   const at = loc.join(',');
   const c = jget(WX_CACHE);
-  if (c && c.at === at && Date.now() - c.t < 30 * 60e3) return { kind: weatherKind(c.code), code: c.code };
-  const code = await fetchWeatherCode(loc[0], loc[1]);
-  lsSet(WX_CACHE, JSON.stringify({ at, code, t: Date.now() }));
-  return { kind: weatherKind(code), code };
+  if (c && c.v === 2 && c.at === at && Date.now() - c.t < WX_TTL) return { kind: c.kind || null };
+  const kind = await fetchWeatherKind(loc[0], loc[1]);
+  lsSet(WX_CACHE, JSON.stringify({ at, kind, t: Date.now(), v: 2 }));
+  return { kind };
 }
+// v1.65: 대화방을 켜 둔 채로 날씨가 바뀌어도 따라가게 — 대화방이 열려 있는 동안 15분마다, 앱으로 돌아왔을 때 다시 확인
+async function refreshRoomWx() {
+  if (!S.room || document.hidden) return;
+  const tok = DECO.token;
+  const w = await currentWeather().catch(() => undefined);
+  if (w === undefined || tok !== DECO.token || !S.room) return;   // 못 받아왔으면 지금 효과 그대로
+  const kind = w ? w.kind : null; const wrap = $('#room .msgs-wrap');
+  if (kind === fxKind() || !wrap) return;
+  if (kind) startFx(wrap, kind); else stopFx();
+}
+setInterval(refreshRoomWx, WX_TTL + 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(refreshRoomWx, 600); });
 function decoHtml(hol) { return hol ? `<div class="room-deco" data-hol="${hol}"><div class="rd-art">${decoSvg(hol)}</div></div>` : ''; }
 async function applyRoomDeco() {
   const wrap = $('#room .msgs-wrap'); if (!wrap) return;
